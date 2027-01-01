@@ -19,6 +19,7 @@ cited directly in the source code so code and specification can never drift:
 | --- | --- | --- |
 | `FR-01` | INR (rupee) is the product default currency | [store.js](../assets/js/store.js#L20) |
 | `FR-14` | Global search across every month, not just the visible one | [store.js](../assets/js/store.js#L874), [app.js](../assets/js/app.js#L40) |
+| `FR-25` | First-run walkthrough that introduces the six tabs | [app.js](../assets/js/app.js#L1075) |
 | `DR-01..DR-09` | The database requirements in §4 of this file | [store.js](../assets/js/store.js#L9) |
 | `DR-02` | Boot hydrates the app from the IndexedDB snapshot | [app.js](../assets/js/app.js#L2051) |
 
@@ -121,6 +122,7 @@ Priorities use **M** = Must, **S** = Should, **C** = Could (MoSCoW).
 | **FR-22** | M | Settings: display currency, theme (dark/light), display name, and reset data. | Theme applies before first paint; reset asks for confirmation and offers both a seeded and an empty account. |
 | **FR-23** | C | Surface the live storage engine and database schema in Settings. | The card names the engine (`IndexedDB`/`localStorage`), the database name, the version and the object stores; a button forces a durable write. |
 | **FR-24** | M | Accessibility: no information conveyed by colour alone; keyboard-complete; charts have text equivalents. | 44×44 px touch targets; focus moves to a focusable error summary on validation failure; every chart is paired with a toggleable data table. |
+| **FR-25** | M | **First-run walkthrough** — a modal overlay that opens once on a fresh install and introduces each of the six tabs in turn, replayable from Settings. | Opens only when `settings.tourSeen` is false, deferred until after `Store.hydrate()`; one step per tab, generated from `TABS` so it can never describe a tab that does not exist; Skip on every step, Escape to dismiss, ←/→ to move, Tab trapped inside the dialog, focus on the step heading; closing persists `tourSeen: true` through `Store.updateSettings()`; the Settings card offers **Replay the walkthrough**. |
 
 ---
 
@@ -183,15 +185,16 @@ These nine requirements are cited verbatim by the data layer
 
 ## 7. Verification
 
-Every requirement above was verified by one of three harnesses; all pass.
+Every requirement above was verified by one of four harnesses; all pass.
 
 | Layer | Harness | What it proves |
 | --- | --- | --- |
 | Syntax | `node --check` on all five scripts | No parse errors in the shipped bundle. |
 | Logic | `vm` sandbox smoke test (~70 assertions) | FR-01/FR-02/FR-13 money and currency rules, FR-07 category set, FR-14 superset property, FR-15–FR-19 goal and recurring behaviour, FR-18 date clamping, FR-20 CSV shape, FR-23 `schema()`, and empty-state resilience. |
 | Integration | `jsdom` end-to-end over `index.html` + all five scripts | FR-04–FR-06 capture flow, FR-03/FR-08/FR-09 dashboard and budgets, FR-11/FR-14 search including the all-months switch, FR-12 reports, FR-15–FR-19 Plan tab, FR-20–FR-23 export/settings/storage card, FR-22 reset — with zero uncaught errors. |
+| Behaviour | `tour-check.js` jsdom harness (96 assertions) | FR-25 first-run walkthrough: 7-step order, the six tab shortcuts and their copy, dot count, Skip / Back / Next / `Start tracking`, ←/→ with no wrap, Escape, the Tab trap, focus landing on the step heading, `tourSeen` round-tripping through the store (a seen user is not re-walked), and the Settings replay. |
 
-Run order: `node --check assets/js/*.js` → smoke harness → jsdom harness.
+Run order: `node --check assets/js/*.js` → smoke harness → jsdom harness → `tour-check.js`.
 
 ---
 
@@ -214,6 +217,7 @@ flowchart LR
         R5["FR-15 · FR-16 · FR-17 · FR-18 · FR-19<br/>Planning"]
         R6["FR-20 · FR-21 · FR-22 · FR-23<br/>Portability and settings"]
         R7["FR-24<br/>Accessibility"]
+        R9["FR-25<br/>Onboarding"]
         R8["DR-01 to DR-09<br/>Data layer"]
     end
 
@@ -225,6 +229,7 @@ flowchart LR
         C5["app.js · store.js<br/>goals · recurring engine"]
         C6["store.js<br/>exportCsv · exportJson · schema"]
         C7["theme.css<br/>focus · contrast · motion"]
+        C9["app.js · theme.css<br/>tour module · #tour-root"]
         C8["db.js<br/>IndexedDB gateway"]
     end
 
@@ -241,6 +246,7 @@ flowchart LR
     R5 --> C5
     R6 --> C6
     R7 --> C7
+    R9 --> C9
     R8 --> C8
 
     C1 --> V1
@@ -251,6 +257,7 @@ flowchart LR
     C3 --> V2
     C4 --> V2
     C7 --> V2
+    C9 --> V2
     C1 --> V3
     C2 --> V3
     C8 --> V3
@@ -277,5 +284,6 @@ flowchart LR
 | FR-22 | Settings | [app.js](../assets/js/app.js#L752) |
 | FR-23 | Storage engine card | [store.js](../assets/js/store.js#L381) |
 | FR-24 | Accessibility | [theme.css](../assets/css/theme.css) |
+| FR-25 | First-run walkthrough | [app.js](../assets/js/app.js#L1075) |
 | DR-01 – DR-09 | Data architecture | [db.js](../assets/js/db.js) |
 | NFR-01 – NFR-11 | Non-functional | [theme.css](../assets/css/theme.css), [store.js](../assets/js/store.js) |

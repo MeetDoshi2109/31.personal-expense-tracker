@@ -11,7 +11,7 @@
 > [`docs/images/`](./images) — captured at 2× so it stays crisp on retina screens and
 > legible in any Markdown viewer, including ones that do not render Mermaid. The Mermaid
 > source is kept in a collapsible block beneath each image, so the diagrams stay editable,
-> reviewable and diffable. All 25 PRD diagrams plus the SRS traceability diagram are
+> reviewable and diffable. All 26 PRD diagrams plus the SRS traceability diagram are
 > render-verified against the real Mermaid parser.
 
 ---
@@ -129,6 +129,10 @@ graph TD
 | Plan | `plan` | `renderPlan()` | Goal cards with progress, recurring rules with pause switches |
 | Reports | `reports` | `renderReports()` | Trend chart, category donut, month-over-month bars, sparkline |
 | Settings | `settings` | `renderSettings()` | Currency, theme, name, storage engine card, export/import, reset |
+
+One surface is not a tab: the **first-run walkthrough** (FR-25) is a modal overlay
+mounted in `#tour-root`, above the tab bar, that introduces the six tabs and is
+replayable from Settings.
 
 ### 3.3 State model
 
@@ -327,6 +331,53 @@ stateDiagram-v2
 | Visibility | Auto-posted rows carry an "auto" tag in the transaction list. |
 | Manual control | The **Post due** action lets the user run the engine on demand. |
 
+### 4.7 First-run walkthrough (FR-25)
+
+A short modal overlay that opens once on a fresh install and points at each of the
+six tabs in turn, so a new user learns what the shell does before they have any
+data to look at. It is replayable from Settings for ever afterwards.
+
+![Diagram — 4.7 First-run walkthrough (FR-25)](images/prd-10-onboarding-walkthrough.png)
+
+<details>
+<summary>Mermaid source</summary>
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Closed : boot with settings.tourSeen = true
+    [*] --> Welcome : boot with settings.tourSeen = false
+    Welcome --> Tabs : Next, or ArrowRight
+    Tabs --> Tabs : Next, Back, arrow keys or a tab shortcut
+    Tabs --> Closed : Start tracking after the sixth tab
+    Tabs --> Closed : Skip, or Escape from any step
+    Welcome --> Closed : Skip, or Escape
+    Closed --> Welcome : Replay the walkthrough in Settings
+    Closed --> [*]
+```
+
+</details>
+
+| Step | Heading | What it says | Content from |
+| --- | --- | --- | --- |
+| 1 | Meet Spendly | Welcome card: this takes a few seconds and can be replayed from Settings. | `TOUR_INTRO` |
+| 2 | Overview | The month at a glance — spent, budget left, newest entries. | `TABS[0].blurb` |
+| 3 | Transactions | Every row, filterable by type, category and date, searchable across all months. | `TABS[1].blurb` |
+| 4 | Budgets | A monthly ceiling plus a limit per category, with progress bars that change colour. | `TABS[2].blurb` |
+| 5 | Goals & recurring | Savings goals with contributions, and rules that post rent, bills and salary. | `TABS[3].blurb` |
+| 6 | Reports | Category breakdown, month-over-month bars, 30-day spending line. | `TABS[4].blurb` |
+| 7 | Settings | Currency, theme, name, backup and restore, storage engine. | `TABS[5].blurb` |
+
+| Rule | Behaviour |
+| --- | --- |
+| Trigger | `init()` opens it from inside the `Store.hydrate()` callback when `settings.tourSeen` is falsy, so a returning user whose cache was cleared but whose database snapshot says "seen" is not walked through a second time. |
+| Never drifts | Each step's copy is read from the same `TABS` array that builds the tab bar, so the walkthrough cannot describe a tab that does not exist. |
+| Persistence | Skipping and finishing both write `tourSeen: true` through `Store.updateSettings()`, so the flag round-trips through IndexedDB like every other setting. |
+| Replayable | Settings carries an "Introduction" card with **Replay the walkthrough**, which reopens it at step 1 without clearing the flag. |
+| Keyboard | `ArrowRight`/`ArrowLeft` change step, `Escape` skips, and `Tab` is trapped inside the dialog. |
+| Focus | Focus moves to the step heading (`tabindex="-1"`) on every step, so assistive tech announces the new step. The heading is not keyboard reachable, so it carries no focus ring. |
+| Layering | `z-index: 300` clears every other fixed layer: scrim 90, sheet 100, toasts 120, skip link 200, tab bar 30. |
+
 ---
 
 ## 5. Data architecture
@@ -337,7 +388,7 @@ system of record; a `localStorage` mirror is maintained in parallel.
 
 ### 5.1 System context (C4 level 1)
 
-![Diagram — 5.1 System context (C4 level 1)](images/prd-10-c4-context.png)
+![Diagram — 5.1 System context (C4 level 1)](images/prd-11-c4-context.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -360,7 +411,7 @@ flowchart LR
 
 ### 5.2 Container view (C4 level 2)
 
-![Diagram — 5.2 Container view (C4 level 2)](images/prd-11-c4-container.png)
+![Diagram — 5.2 Container view (C4 level 2)](images/prd-12-c4-container.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -400,7 +451,7 @@ store's boot step calls into the database gateway.
 
 ### 5.3 Entity-relationship diagram
 
-![Diagram — 5.3 Entity-relationship diagram](images/prd-12-erd.png)
+![Diagram — 5.3 Entity-relationship diagram](images/prd-13-erd.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -490,7 +541,7 @@ Nothing else is indexed, because nothing else is queried.
 
 ### 5.5 Dual-persistence data flow (DR-05 … DR-08)
 
-![Diagram — 5.5 Dual-persistence data flow (DR-05 … DR-08)](images/prd-13-dual-persistence-flow.png)
+![Diagram — 5.5 Dual-persistence data flow (DR-05 … DR-08)](images/prd-14-dual-persistence-flow.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -527,7 +578,7 @@ keeps the product usable where IndexedDB is blocked. The database always wins on
 
 ### 5.6 Sequence — boot and hydrate (DR-02, DR-06)
 
-![Diagram — 5.6 Sequence — boot and hydrate (DR-02, DR-06)](images/prd-14-boot-hydrate-sequence.png)
+![Diagram — 5.6 Sequence — boot and hydrate (DR-02, DR-06)](images/prd-15-boot-hydrate-sequence.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -577,7 +628,7 @@ paint stays cheap and flash-free.
 
 ### 5.7 Sequence — save a transaction (DR-05, DR-07)
 
-![Diagram — 5.7 Sequence — save a transaction (DR-05, DR-07)](images/prd-15-save-sequence.png)
+![Diagram — 5.7 Sequence — save a transaction (DR-05, DR-07)](images/prd-16-save-sequence.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -612,7 +663,7 @@ sequenceDiagram
 
 ### 5.8 Sequence — write failure and degradation (DR-08)
 
-![Diagram — 5.8 Sequence — write failure and degradation (DR-08)](images/prd-16-degradation-sequence.png)
+![Diagram — 5.8 Sequence — write failure and degradation (DR-08)](images/prd-17-degradation-sequence.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -643,7 +694,7 @@ sequenceDiagram
 
 ### 5.9 Data-flow diagram (level 1)
 
-![Diagram — 5.9 Data-flow diagram (level 1)](images/prd-17-dfd-level-1.png)
+![Diagram — 5.9 Data-flow diagram (level 1)](images/prd-18-dfd-level-1.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -684,7 +735,7 @@ flowchart LR
 
 ### 5.10 Money and currency rules (FR-01, FR-02)
 
-![Diagram — 5.10 Money and currency rules (FR-01, FR-02)](images/prd-18-money-rules.png)
+![Diagram — 5.10 Money and currency rules (FR-01, FR-02)](images/prd-19-money-rules.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -724,7 +775,7 @@ for a plain count — it appears on stat cards and quick-add chips, not just cha
 
 ### 5.11 Export formats
 
-![Diagram — 5.11 Export formats](images/prd-19-export-formats.png)
+![Diagram — 5.11 Export formats](images/prd-20-export-formats.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -744,7 +795,7 @@ flowchart LR
 
 ### 5.12 Deployment
 
-![Diagram — 5.12 Deployment](images/prd-20-deployment.png)
+![Diagram — 5.12 Deployment](images/prd-21-deployment.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -770,7 +821,7 @@ Settings can honestly report the engine and the schema back to the user.
 
 ### 6.1 End-to-end user journey
 
-![Diagram — 6.1 End-to-end user journey](images/prd-21-user-journey.png)
+![Diagram — 6.1 End-to-end user journey](images/prd-22-user-journey.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -801,7 +852,7 @@ journey
 
 ### 6.2 Task flow — logging a spend
 
-![Diagram — 6.2 Task flow — logging a spend](images/prd-22-log-spend-task-flow.png)
+![Diagram — 6.2 Task flow — logging a spend](images/prd-23-log-spend-task-flow.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -842,7 +893,7 @@ flowchart TD
 
 ### 7.1 Accessibility (NFR-01 … NFR-03)
 
-![Diagram — 7.1 Accessibility (NFR-01 … NFR-03)](images/prd-23-accessibility-mindmap.png)
+![Diagram — 7.1 Accessibility (NFR-01 … NFR-03)](images/prd-24-accessibility-mindmap.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -890,7 +941,7 @@ rather than a promise.
 
 ## 8. Release plan
 
-![Diagram — 8. Release plan](images/prd-24-release-gantt.png)
+![Diagram — 8. Release plan](images/prd-25-release-gantt.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -918,20 +969,21 @@ gantt
 
 ### 8.1 Requirement coverage
 
-![Diagram — 8.1 Requirement coverage](images/prd-25-requirement-coverage-pie.png)
+![Diagram — 8.1 Requirement coverage](images/prd-26-requirement-coverage-pie.png)
 
 <details>
 <summary>Mermaid source</summary>
 
 ```mermaid
 pie showData
-    title Functional requirements by area (24 total)
+    title Functional requirements by area (25 total)
     "Money and currency" : 3
     "Capture and manage" : 5
     "Budgets and alerts" : 3
     "Search and reports" : 3
     "Planning: goals and recurring" : 5
     "Portability and settings" : 4
+    "Onboarding" : 1
     "Accessibility" : 1
 ```
 
@@ -973,6 +1025,7 @@ pie showData
 | Planning | FR-15, FR-16, FR-17, FR-18, FR-19 | Plan |
 | Portability and settings | FR-20, FR-21, FR-22, FR-23 | Settings |
 | Accessibility | FR-24 | All |
+| Onboarding | FR-25 | First launch, Settings |
 | Data layer | DR-01 … DR-09 | `assets/js/db.js`, `assets/js/store.js` |
 | Non-functional | NFR-01 … NFR-11 | `assets/css/theme.css`, whole app |
 

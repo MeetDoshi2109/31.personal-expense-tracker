@@ -1073,9 +1073,9 @@
   }
 
   /* ------------------------------------------------- first-run walkthrough */
-  /* Opens once on a fresh install and is replayable from Settings. The content
-     is derived from TABS, so the walkthrough can never drift from the tab bar
-     it describes. */
+  /* FR-25. Opens once on a fresh install and is replayable from Settings. The
+     content is derived from TABS, so the walkthrough can never drift from the
+     tab bar it describes. */
   var TOUR_INTRO = {
     icon: 'sparkle',
     eyebrow: 'Welcome',
@@ -2275,8 +2275,8 @@
         ui.month = defaultMonth();
         render({ keepScroll: true });
       }
-      /* First run only. Deferred past hydration so a returning user whose cache
-         was cleared is not walked through the tabs a second time. */
+      /* FR-25. First run only. Deferred past hydration so a returning user whose
+         cache was cleared is not walked through the tabs a second time. */
       if (!Store.getState().settings.tourSeen) openTour();
     });
   }

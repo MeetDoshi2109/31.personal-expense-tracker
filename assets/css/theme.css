@@ -1790,13 +1790,11 @@ svg {
   margin: 0 0 4px;
   font-size: 18px;
   font-weight: 700;
+  /* The heading takes focus on every step so screen readers announce it and
+     Tab stays inside the dialog. It is tabindex="-1", so it is not keyboard
+     reachable and WCAG 2.4.7 does not apply to it — and the global
+     :focus-visible ring would make it look like a text field on first launch. */
   outline: none;
-}
-
-.tour__title:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 3px;
-  border-radius: var(--radius-sm);
 }
 
 .tour__text {
