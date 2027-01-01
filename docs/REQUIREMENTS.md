@@ -2,7 +2,7 @@
 
 **Product:** Spendly — Personal Expense Tracking Mobile Application
 **Document type:** Software Requirements Specification (SRS)
-**Version:** 2.0
+**Version:** 2.1
 **Status:** Implemented (Phases 1 & 2 shipped)
 **Last updated:** 2027-01-01
 **Companion document:** [`docs/PRD.md`](./PRD.md) — product rationale and all diagrams
@@ -20,13 +20,15 @@ cited directly in the source code so code and specification can never drift:
 | `FR-01` | INR (rupee) is the product default currency | [store.js](../assets/js/store.js#L20) |
 | `FR-14` | Global search across every month, not just the visible one | [store.js](../assets/js/store.js#L874), [app.js](../assets/js/app.js#L40) |
 | `FR-25` | First-run walkthrough that introduces the six tabs | [app.js](../assets/js/app.js#L1075) |
+| `FR-26` | Month navigation on every month-scoped screen | [app.js](../assets/js/app.js#L92) |
+| `FR-27` | Designed empty states and text-only error reporting | [app.js](../assets/js/app.js#L167) |
 | `DR-01..DR-09` | The database requirements in §4 of this file | [store.js](../assets/js/store.js#L9) |
 | `DR-02` | Boot hydrates the app from the IndexedDB snapshot | [app.js](../assets/js/app.js#L2051) |
 
 ## 2. Audience
 
 - **Implementers** — the requirement IDs are the contract the code satisfies.
-- **Reviewers / QA** — §6 is the traceability matrix; §7 lists how each requirement is verified.
+- **Reviewers / QA** — §8 is the traceability matrix; §7 lists how each requirement is verified.
 - **Designers** — §5 constraints (accessibility, motion, contrast) are non-negotiable.
 
 ## 3. Scope and definitions
@@ -41,8 +43,10 @@ cited directly in the source code so code and specification can never drift:
 | Snapshot | The full set of rows read from / written to IndexedDB in one transaction. |
 | Engine | Which persistence backend is live: `IndexedDB` or `localStorage`. |
 
-**In scope (v2):** capture, edit, delete, budgets, charts, goals, recurring rules, search,
-CSV/JSON export, settings, local-first persistence.
+**In scope (v2):** capture, edit, delete, month navigation, sorting and filtering,
+budgets (overall and per category), charts, savings goals, recurring rules, search,
+CSV/JSON export, sample-data loading, settings, the first-run walkthrough, and
+local-first persistence.
 **Out of scope:** multi-user accounts, server sync, receipt OCR, bank feeds, multi-currency
 ledgers (one currency per account; switching re-labels, it does not convert).
 
@@ -77,7 +81,7 @@ Priorities use **M** = Must, **S** = Should, **C** = Could (MoSCoW).
 - Compact figures (stat cards, chart axes, quick-add chips) use **lakh / crore** and always
   carry the symbol, so `₹2.5 L` and `₹2.5 Cr` can never be misread as bare numbers.
 
-### 4.2 Capture and manage
+### 4.2 Capture, browse and manage
 
 | ID | Priority | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
@@ -85,41 +89,43 @@ Priorities use **M** = Must, **S** = Should, **C** = Could (MoSCoW).
 | **FR-05** | M | Edit any existing transaction. | Tapping a row opens the sheet pre-filled; saving updates the row in place. |
 | **FR-06** | M | Delete a transaction, with a confirmation step and an undo window. | Deletion asks for confirmation; the toast offers **Undo**, which restores the exact row. |
 | **FR-07** | M | Ship a usable default category set: 11 expense and 4 income categories, each with icon and colour. | `Store.categories()` returns 15 rows; the category grid and the category picker agree. |
-| **FR-10** | S | Group the transaction list by day with a per-day subtotal. | Each day header shows the day label and the day's net amount. |
+| **FR-10** | S | Group the transaction list by day with a per-day subtotal, above a result count and the running total of what is shown. | Each day header shows the day label and the day's net amount; the summary row reads "N of M transactions" and "Total ₹X" for the filtered set. |
+| **FR-26** | S | Navigate months from every month-scoped screen (Home, Activity, Budgets, Reports). | Each carries a month stepper with labelled previous/next buttons; the app opens on the current month and the label reads "This month" there; stepping moves exactly one month and repaints the screen and its charts. |
+| **FR-27** | S | Every list surface has a designed empty state, and every form reports failures in text. | Home, Activity, Budgets, Plan (goals and rules) and Reports each render a titled empty state with an explanatory line and, where useful, a call to action; a failed save shows an error summary with focus moved to it and per-field messages, never colour alone. |
 
 ### 4.3 Budgets and alerts
 
 | ID | Priority | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
-| **FR-03** | M | Show a home dashboard: amount spent this month, the monthly budget, what remains, and the change versus last month. | The hero card renders spent / budget / remaining and a signed delta. |
-| **FR-08** | M | Set a monthly limit per category, seeded with sensible rupee defaults. | `Store.budgets()` returns the seeded limits; setting a limit persists and drives the progress bar. |
-| **FR-09** | M | Warn when a category approaches or exceeds its limit with a non-colour-only signal. | Progress bars switch to a warning and then an over-budget state, each with text/icon, not hue alone. |
+| **FR-03** | M | Show a home dashboard: amount spent this month, the monthly budget, what remains, the change versus last month, a 30-day spending line, a category donut, a savings-goal strip and the five most recent rows. | The hero card renders spent / income / net / transaction count plus a signed delta pill; the budget card shows a progress bar with an "Over by" or "left" line; four stat tiles (daily average, days left, top category, budgets on track) sit below it; both charts carry a data-table fallback; a goal strip appears only when at least one goal exists. |
+| **FR-08** | M | Set the **overall monthly budget** and a monthly limit **per category**, seeded with sensible rupee defaults. | `settings.monthlyBudget` drives the Home hero and the Budgets "Overall monthly budget" card, both editable via the same sheet; `Store.budgets()` returns the seeded per-category limits; categories without a limit are offered as one-tap chips under **Add a budget**; setting a limit persists and drives the progress bar. |
+| **FR-09** | M | Warn when a category or the overall budget approaches or exceeds its limit with a non-colour-only signal. | Progress bars and badges switch to a warning and then an over-budget state, each carrying text or an icon, not hue alone; Home additionally raises an alert banner — "Approaching your budget" at ≥ 80%, "Monthly budget exceeded" when over, the latter with a **Review** action into Budgets. |
 
 ### 4.4 Search and reports
 
 | ID | Priority | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
-| **FR-11** | M | Search and filter the visible month by text, category and type. | Typing filters the list after a 180 ms debounce; filters compose with the query. |
-| **FR-14** | M | **Global search** — flip the Activity search between the visible month and **all months on record**. | The scope switch has `role="switch"`; all-months results are a superset of month results and are labelled "(all months)". |
-| **FR-12** | S | Reports: 30-day spending trend, category breakdown, month-over-month bars, and a sparkline. | Each chart renders as `svg[role="img"]` and exposes a `.dtable` alternative. |
+| **FR-11** | M | Search the visible month by text, and filter it by category and type; sort the result either way. | Typing filters the list after a 180 ms debounce; filters compose with the query; the category and sort selects offer **Newest first / Oldest first / Highest amount / Lowest amount**; the result count is announced through a polite live region. |
+| **FR-14** | M | **Global search** — flip the Activity search between the visible month and **all months on record**. | The scope switch has `role="switch"`; all-months results are a superset of month results and are labelled "(all months)"; the month stepper is hidden while the all-months scope is on. |
+| **FR-12** | S | Reports: six-month income-versus-expense bars, a category breakdown, four insight tiles, the largest single expense of the month, and the top merchants and notes. | The insight tiles read savings rate (income kept), daily average, six-month spend and change versus last month; the largest-expense card names the row, its date and its category; "Top merchants and notes" lists the five biggest notes with a count; every chart renders as `svg[role="img"]` and exposes a `.dtable` alternative. |
 
 ### 4.5 Planning — goals and recurring bills
 
 | ID | Priority | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
-| **FR-15** | S | Create a savings goal with name, target, optional deadline, icon and colour. | Goal cards show target, saved, remaining and a progress bar, pluralised correctly. |
+| **FR-15** | S | Create, edit and delete a savings goal with name, target, optional deadline, icon and colour. | Goal cards show target, saved, remaining and a progress bar, pluralised correctly; a reached goal carries a **Reached** marker; the Plan header summarises goal count, total set aside against total target, recurring outflow per month and how many rules are due. |
 | **FR-16** | S | Contribute to a goal, including one-tap quick amounts (₹500 / ₹1,000 / ₹2,500 / ₹5,000). | A quick chip fills the field; saving grows `saved` by exactly that amount and never below zero. |
-| **FR-17** | S | Create a recurring rule: type, amount, category, note, weekly or monthly frequency. | The rule is listed with its next due date; the frequency choice is preserved on save. |
-| **FR-18** | S | Auto-post every due occurrence, then advance each rule to its next date. | Posting is idempotent; monthly rules landing on the 31st clamp to the 28th/30th/29th rather than skipping; a runaway rule is bounded to 60 posts per run. |
-| **FR-19** | S | Pause and resume a rule without deleting it. | The row carries `role="switch"` with `aria-checked`; pausing stops posting, resuming restarts it. Auto-posted rows are marked as such. |
+| **FR-17** | S | Create, edit and delete a recurring rule: type, amount, category, note, weekly or monthly frequency. | The rule is listed with its next due date and a monthly in/out header; the frequency choice is preserved on save; an overdue active rule shows its next date in the negative colour with the relative day. |
+| **FR-18** | S | Auto-post every due occurrence, then advance each rule to its next date — and allow the same run to be triggered by hand. | Posting is idempotent and runs on every boot; the Plan tab offers **Post N due** when rules are ready; monthly rules landing on the 31st clamp to the 28th/30th/29th rather than skipping; a runaway rule is bounded to 60 posts per run; auto-posted rows are marked as such. |
+| **FR-19** | S | Pause and resume a rule without deleting it. | The row carries `role="switch"` with `aria-checked`; pausing stops posting and shows a "paused" label instead of a next date; resuming restarts it. |
 
-### 4.6 Data portability and settings
+### 4.6 Portability, settings, accessibility and onboarding
 
 | ID | Priority | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
 | **FR-20** | S | Export all transactions as CSV. | Header `Date,Type,Category,Note,Method,Amount,Currency`; amounts are plain decimals (no symbol) so spreadsheets parse them; values are quoted when needed. |
 | **FR-21** | S | Export and re-import a full JSON backup. | The exported document reloads through `importJson()` to an equivalent state. |
-| **FR-22** | M | Settings: display currency, theme (dark/light), display name, and reset data. | Theme applies before first paint; reset asks for confirmation and offers both a seeded and an empty account. |
+| **FR-22** | M | Settings carries Profile (display name), Money (display currency and the overall monthly budget), Appearance (dark/light theme), Your data (export, import, sample data, clear), Introduction (FR-25), the storage-engine card (FR-23) and a design note. | Theme applies before first paint; **Clear all data** asks for confirmation and warns to back up first; **Load sample data** confirms, then replaces everything with the demo dataset and returns to Home; the name field is optional and caps at 24 characters. |
 | **FR-23** | C | Surface the live storage engine and database schema in Settings. | The card names the engine (`IndexedDB`/`localStorage`), the database name, the version and the object stores; a button forces a durable write. |
 | **FR-24** | M | Accessibility: no information conveyed by colour alone; keyboard-complete; charts have text equivalents. | 44×44 px touch targets; focus moves to a focusable error summary on validation failure; every chart is paired with a toggleable data table. |
 | **FR-25** | M | **First-run walkthrough** — a modal overlay that opens once on a fresh install and introduces each of the six tabs in turn, replayable from Settings. | Opens only when `settings.tourSeen` is false, deferred until after `Store.hydrate()`; one step per tab, generated from `TABS` so it can never describe a tab that does not exist; Skip on every step, Escape to dismiss, ←/→ to move, Tab trapped inside the dialog, focus on the step heading; closing persists `tourSeen: true` through `Store.updateSettings()`; the Settings card offers **Replay the walkthrough**. |
@@ -191,7 +197,7 @@ Every requirement above was verified by one of four harnesses; all pass.
 | --- | --- | --- |
 | Syntax | `node --check` on all five scripts | No parse errors in the shipped bundle. |
 | Logic | `vm` sandbox smoke test (~70 assertions) | FR-01/FR-02/FR-13 money and currency rules, FR-07 category set, FR-14 superset property, FR-15–FR-19 goal and recurring behaviour, FR-18 date clamping, FR-20 CSV shape, FR-23 `schema()`, and empty-state resilience. |
-| Integration | `jsdom` end-to-end over `index.html` + all five scripts | FR-04–FR-06 capture flow, FR-03/FR-08/FR-09 dashboard and budgets, FR-11/FR-14 search including the all-months switch, FR-12 reports, FR-15–FR-19 Plan tab, FR-20–FR-23 export/settings/storage card, FR-22 reset — with zero uncaught errors. |
+| Integration | `jsdom` end-to-end over `index.html` + all five scripts | FR-04–FR-06 capture flow, FR-03/FR-08/FR-09 dashboard and budgets, FR-10/FR-26 list grouping and month stepping, FR-11/FR-14 search, filters, sorting and the all-months switch, FR-12 reports, FR-15–FR-19 Plan tab, FR-20–FR-23 export/settings/storage card, FR-22 reset and sample data, FR-27 empty states — with zero uncaught errors. |
 | Behaviour | `tour-check.js` jsdom harness (96 assertions) | FR-25 first-run walkthrough: 7-step order, the six tab shortcuts and their copy, dot count, Skip / Back / Next / `Start tracking`, ←/→ with no wrap, Escape, the Tab trap, focus landing on the step heading, `tourSeen` round-tripping through the store (a seen user is not re-walked), and the Settings replay. |
 
 Run order: `node --check assets/js/*.js` → smoke harness → jsdom harness → `tour-check.js`.
@@ -211,7 +217,7 @@ Every requirement group maps to a screen and to the module that satisfies it.
 flowchart LR
     subgraph Req["Requirement groups"]
         R1["FR-01 · FR-02 · FR-13<br/>Money and currency"]
-        R2["FR-04 · FR-05 · FR-06 · FR-07 · FR-10<br/>Capture and manage"]
+        R2["FR-04 · FR-05 · FR-06 · FR-07<br/>FR-10 · FR-26 · FR-27<br/>Capture, browse and manage"]
         R3["FR-03 · FR-08 · FR-09<br/>Budgets and alerts"]
         R4["FR-11 · FR-12 · FR-14<br/>Search and reports"]
         R5["FR-15 · FR-16 · FR-17 · FR-18 · FR-19<br/>Planning"]
@@ -223,7 +229,7 @@ flowchart LR
 
     subgraph Code["Implementation"]
         C1["store.js<br/>currency · money · methodLabel"]
-        C2["app.js<br/>sheets · list · toasts"]
+        C2["app.js<br/>sheets · list · monthStepper<br/>emptyState · toasts"]
         C3["app.js<br/>renderBudgets · budgetStatus"]
         C4["app.js · charts.js<br/>search · searchAll · charts"]
         C5["app.js · store.js<br/>goals · recurring engine"]
@@ -285,5 +291,7 @@ flowchart LR
 | FR-23 | Storage engine card | [store.js](../assets/js/store.js#L381) |
 | FR-24 | Accessibility | [theme.css](../assets/css/theme.css) |
 | FR-25 | First-run walkthrough | [app.js](../assets/js/app.js#L1075) |
+| FR-26 | Month navigation | [app.js](../assets/js/app.js#L92) |
+| FR-27 | Empty and error states | [app.js](../assets/js/app.js#L167) |
 | DR-01 – DR-09 | Data architecture | [db.js](../assets/js/db.js) |
 | NFR-01 – NFR-11 | Non-functional | [theme.css](../assets/css/theme.css), [store.js](../assets/js/store.js) |

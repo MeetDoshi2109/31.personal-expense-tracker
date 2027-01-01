@@ -89,6 +89,8 @@
     return (root || document).querySelector(sel);
   }
 
+  /* FR-26. One stepper, shared by every month-scoped screen (Home, Activity,
+     Budgets, Reports) so "which month am I looking at" reads identically. */
   function monthStepper() {
     var label = Store.monthLabel(ui.month);
     var isCurrent = ui.month === Store.currentMonthKey();
@@ -164,6 +166,8 @@
     requestAnimationFrame(frame);
   }
 
+  /* FR-27. Every list surface routes through here, so an empty screen always
+     explains itself and offers the next step rather than showing nothing. */
   function emptyState(title, text, actionLabel, action) {
     return (
       '<div class="card"><div class="empty">' +

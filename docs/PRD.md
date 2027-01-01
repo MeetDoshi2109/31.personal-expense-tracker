@@ -123,12 +123,12 @@ graph TD
 
 | Tab | Route key | Screen renderer | Key content |
 | --- | --- | --- | --- |
-| Home | `home` | `renderHome()` | Hero (spent / budget / remaining / delta), stat cards, 30-day trend, recent rows |
-| Activity | `transactions` | `renderTransactions()` | Search field, scope switch, filters, day-grouped list with subtotals |
-| Budgets | `budgets` | `renderBudgets()` | Monthly limit, category progress rows, over-budget alerts |
-| Plan | `plan` | `renderPlan()` | Goal cards with progress, recurring rules with pause switches |
-| Reports | `reports` | `renderReports()` | Trend chart, category donut, month-over-month bars, sparkline |
-| Settings | `settings` | `renderSettings()` | Currency, theme, name, storage engine card, export/import, reset |
+| Home | `home` | `renderHome()` | Month stepper, budget alert banner, hero (spent / income / net / delta), monthly-budget card, four stat tiles, 30-day trend line, category donut, goal strip, five recent rows |
+| Activity | `transactions` | `renderTransactions()` | Month stepper, search field, all-months scope switch, type / category / sort filters, day-grouped list with subtotals, result count and running total |
+| Budgets | `budgets` | `renderBudgets()` | Overall monthly budget card, category progress rows with warning and over states, "Add a budget" chips for unbudgeted categories |
+| Plan | `plan` | `renderPlan()` | Summary tiles (goals, set aside, recurring out, due now), goal cards with progress, recurring rules with pause switches and a **Post due** action |
+| Reports | `reports` | `renderReports()` | Six-month income-versus-expense bars, category breakdown, four insight tiles, largest single expense, top merchants and notes |
+| Settings | `settings` | `renderSettings()` | Profile, currency, overall monthly budget, theme, export / import / sample / clear, walkthrough replay, storage engine card |
 
 One surface is not a tab: the **first-run walkthrough** (FR-25) is a modal overlay
 mounted in `#tour-root`, above the tab bar, that introduces the six tabs and is
@@ -161,9 +161,9 @@ stateDiagram-v2
 
 ## 4. Feature specifications
 
-### 4.1 Home — Overview (FR-03, FR-10)
+### 4.1 Home — Overview (FR-03)
 
-![Diagram — 4.1 Home — Overview (FR-03, FR-10)](images/prd-04-home-data-flow.png)
+![Diagram — 4.1 Home — Overview (FR-03)](images/prd-04-home-data-flow.png)
 
 <details>
 <summary>Mermaid source</summary>
@@ -174,17 +174,23 @@ flowchart LR
     M --> C["categoryTotals(key)"]
     M --> D["dailyTrend(key, 30)"]
     B[("budgets")] --> S["budgetStatus(key)<br/>used, remaining, state"]
-    T --> Hero["Hero card<br/>spent of budget · remaining · delta vs last month"]
-    S --> Hero
-    D --> Spark["Sparkline"]
-    T --> Stats["Stat cards (moneyCompact)"]
-    C --> Top["Top categories"]
+    T --> Hero["Hero card<br/>spent · delta pill vs last month"]
+    T --> Stats["Stat tiles<br/>daily average · days left"]
+    S --> BudgetCard["Monthly-budget card<br/>progress + left / over"]
+    S --> OnTrack["Budgets-on-track tile"]
+    D --> Trend["trendChart — 30-day spending line"]
+    C --> Donut["donutChart — where it went"]
+    C --> Top["Top-category tile"]
 ```
 
 </details>
 
-Acceptance: the hero shows spent, the monthly budget, what remains, and a signed change
-versus the previous month; when there is no data the screen shows an actionable empty state
+Acceptance: the hero shows what was spent this month alongside income, net and the row count,
+plus a signed delta pill against the previous month; the monthly-budget card reports what is
+left — or what is over — in words, and raises an alert banner at 80% and again when the budget
+is exceeded; below it sit four tiles (daily average, days left, top category, budgets on track),
+a 30-day spending line, a category donut, a goal strip that appears only once a goal exists,
+and the five most recent rows. When there is no data the screen shows an actionable empty state
 rather than zeros.
 
 ### 4.2 Capture flow (FR-04, FR-05, FR-06, FR-13)
@@ -246,6 +252,12 @@ flowchart TD
 
 </details>
 
+Acceptance: the overall monthly budget and every per-category limit are edited through the same
+sheet, whether from the Budgets card, the Home card or a chip; each progress row carries a text
+badge plus a "left" or "over" line, so the state never rests on hue alone; categories that have
+no limit yet are offered as one-tap chips under **Add a budget**; and the header totals the
+budgeted spend against the budgeted amount.
+
 ### 4.4 Reports (FR-12)
 
 ![Diagram — 4.4 Reports (FR-12)](images/prd-07-reports-data-flow.png)
@@ -255,20 +267,21 @@ flowchart TD
 
 ```mermaid
 graph LR
-    Data[("transactions")] --> Trend["trendChart — 30-day spend line"]
-    Data --> Donut["donutChart — category share"]
-    Data --> Bars["monthlyBars — month over month"]
-    Data --> Spark["sparkline — 14-day pulse"]
-    Trend --> T1[".dtable fallback"]
-    Donut --> T2[".dtable fallback"]
-    Bars --> T3[".dtable fallback"]
-    Spark --> T4[".dtable fallback"]
+    Data[("transactions")] --> Bars["monthlyBars — 6-month income vs expense"]
+    Data --> CatBars["categoryBars — spend by category"]
+    Data --> Tiles["Insight tiles — savings rate, daily average,<br/>6-month spend, vs last month"]
+    Data --> Biggest["Largest single expense<br/>note · date · category"]
+    Data --> Notes["topNotes — top merchants and notes"]
+    Bars --> T1[".dtable fallback"]
+    CatBars --> T2[".dtable fallback"]
 ```
 
 </details>
 
 Every chart is `role="img"` with an accessible name and is paired with a toggleable data
-table (NFR-02) — no value is reachable only through colour.
+table (NFR-02) — no value is reachable only through colour. The 30-day spending line lives on
+Home (§4.1); Reports answers the month-over-month and "what should I stop doing" questions
+instead, and each figure is derived from the rows of the visible month.
 
 ### 4.5 Goals (FR-15, FR-16)
 
@@ -976,9 +989,9 @@ gantt
 
 ```mermaid
 pie showData
-    title Functional requirements by area (25 total)
+    title Functional requirements by area (27 total)
     "Money and currency" : 3
-    "Capture and manage" : 5
+    "Capture, browse and manage" : 7
     "Budgets and alerts" : 3
     "Search and reports" : 3
     "Planning: goals and recurring" : 5
@@ -1019,7 +1032,7 @@ pie showData
 | Area | Requirement IDs | Screen |
 | --- | --- | --- |
 | Money and currency | FR-01, FR-02, FR-13 | Settings, all amount surfaces |
-| Capture and manage | FR-04, FR-05, FR-06, FR-07, FR-10 | Activity + add/edit sheets |
+| Capture, browse and manage | FR-04, FR-05, FR-06, FR-07, FR-10, FR-26, FR-27 | Activity + add/edit sheets, every list surface |
 | Budgets and alerts | FR-03, FR-08, FR-09 | Home, Budgets |
 | Search and reports | FR-11, FR-12, FR-14 | Activity, Reports |
 | Planning | FR-15, FR-16, FR-17, FR-18, FR-19 | Plan |
