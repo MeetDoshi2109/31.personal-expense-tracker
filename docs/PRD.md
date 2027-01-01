@@ -7,8 +7,12 @@
 **Last updated:** 2027-01-01
 **Companion document:** [`docs/REQUIREMENTS.md`](./REQUIREMENTS.md) — the normative requirement list (`FR-xx`, `DR-xx`, `NFR-xx`)
 
-> **Diagram convention.** Every diagram in this document is Mermaid source, so it renders
-> in any Markdown viewer that supports Mermaid and diffs cleanly in review.
+> **Diagrams.** Every diagram in this document ships as a rendered PNG in
+> [`docs/images/`](./images) — captured at 2× so it stays crisp on retina screens and
+> legible in any Markdown viewer, including ones that do not render Mermaid. The Mermaid
+> source is kept in a collapsible block beneath each image, so the diagrams stay editable,
+> reviewable and diffable. All 25 PRD diagrams plus the SRS traceability diagram are
+> render-verified against the real Mermaid parser.
 
 ---
 
@@ -48,6 +52,11 @@ convert them.
 
 ## 2. Personas
 
+![Diagram — 2. Personas](images/prd-01-personas.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 graph LR
     P1["Ananya, 26<br/>Salaried tracker<br/>UPI for everything"]
@@ -59,6 +68,8 @@ graph LR
     P3 --> Needs3["Needs: goals, progress, contributions"]
     P4 --> Needs4["Needs: recurring rules, no manual re-entry"]
 ```
+
+</details>
 
 | Persona | Behaviour | Jobs to be done | Requirements |
 | --- | --- | --- | --- |
@@ -75,6 +86,11 @@ graph LR
 ### 3.1 Navigation map
 
 Six tabs, one screen each, with modal sheets for every mutation.
+
+![Diagram — 3.1 Navigation map](images/prd-02-navigation-map.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 graph TD
@@ -101,6 +117,8 @@ graph TD
     Settings -->|Reset| Confirm
 ```
 
+</details>
+
 ### 3.2 Screen inventory
 
 | Tab | Route key | Screen renderer | Key content |
@@ -113,6 +131,11 @@ graph TD
 | Settings | `settings` | `renderSettings()` | Currency, theme, name, storage engine card, export/import, reset |
 
 ### 3.3 State model
+
+![Diagram — 3.3 State model](images/prd-03-app-state-model.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 stateDiagram-v2
@@ -128,11 +151,18 @@ stateDiagram-v2
     Ready --> [*] : tab closed
 ```
 
+</details>
+
 ---
 
 ## 4. Feature specifications
 
 ### 4.1 Home — Overview (FR-03, FR-10)
+
+![Diagram — 4.1 Home — Overview (FR-03, FR-10)](images/prd-04-home-data-flow.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart LR
@@ -147,11 +177,18 @@ flowchart LR
     C --> Top["Top categories"]
 ```
 
+</details>
+
 Acceptance: the hero shows spent, the monthly budget, what remains, and a signed change
 versus the previous month; when there is no data the screen shows an actionable empty state
 rather than zeros.
 
 ### 4.2 Capture flow (FR-04, FR-05, FR-06, FR-13)
+
+![Diagram — 4.2 Capture flow (FR-04, FR-05, FR-06, FR-13)](images/prd-05-capture-sequence.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -177,6 +214,8 @@ sequenceDiagram
     D-->>S: oncomplete → true
 ```
 
+</details>
+
 | Rule | Behaviour |
 | --- | --- |
 | Defaults | Type `expense`, payment method `upi`, date today, currency INR. |
@@ -185,6 +224,11 @@ sequenceDiagram
 | Delete | Always asks for confirmation, then offers Undo in the toast; Undo restores the identical row. |
 
 ### 4.3 Budgets (FR-08, FR-09)
+
+![Diagram — 4.3 Budgets (FR-08, FR-09)](images/prd-06-budget-states.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TD
@@ -196,7 +240,14 @@ flowchart TD
     State -->|"used ≥ 1"| Over["Over budget — icon + text + remaining negative"]
 ```
 
+</details>
+
 ### 4.4 Reports (FR-12)
+
+![Diagram — 4.4 Reports (FR-12)](images/prd-07-reports-data-flow.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 graph LR
@@ -209,6 +260,8 @@ graph LR
     Bars --> T3[".dtable fallback"]
     Spark --> T4[".dtable fallback"]
 ```
+
+</details>
 
 Every chart is `role="img"` with an accessible name and is paired with a toggleable data
 table (NFR-02) — no value is reachable only through colour.
@@ -224,6 +277,11 @@ table (NFR-02) — no value is reachable only through colour.
 | `icon` / `color` | enum | Chips in the sheet write straight onto the live draft so the pick survives Save. |
 | `createdAt` | date | Set automatically. |
 
+![Diagram — 4.5 Goals (FR-15, FR-16)](images/prd-08-goal-lifecycle.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 stateDiagram-v2
     [*] --> Created : addGoal(name, target, deadline, icon, color)
@@ -236,7 +294,14 @@ stateDiagram-v2
     Complete --> [*] : removeGoal(id) after confirm
 ```
 
+</details>
+
 ### 4.6 Recurring engine (FR-17 – FR-19)
+
+![Diagram — 4.6 Recurring engine (FR-17 – FR-19)](images/prd-09-recurring-lifecycle.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 stateDiagram-v2
@@ -250,6 +315,8 @@ stateDiagram-v2
     Scheduled --> [*] : removeRecurring() after confirm
     Paused --> [*] : removeRecurring() after confirm
 ```
+
+</details>
 
 | Rule | Behaviour |
 | --- | --- |
@@ -270,6 +337,11 @@ system of record; a `localStorage` mirror is maintained in parallel.
 
 ### 5.1 System context (C4 level 1)
 
+![Diagram — 5.1 System context (C4 level 1)](images/prd-10-c4-context.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     User["Person: Spendly user<br/>India-first, mobile"]
@@ -284,7 +356,14 @@ flowchart LR
     App -.->|"typeface only"| Fonts
 ```
 
+</details>
+
 ### 5.2 Container view (C4 level 2)
+
+![Diagram — 5.2 Container view (C4 level 2)](images/prd-11-c4-container.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TB
@@ -314,10 +393,17 @@ flowchart TB
     APP -->|"window.Icons"| ICONS
 ```
 
+</details>
+
 **Load order is a hard dependency:** `db.js` must evaluate before `store.js`, because the
 store's boot step calls into the database gateway.
 
 ### 5.3 Entity-relationship diagram
+
+![Diagram — 5.3 Entity-relationship diagram](images/prd-12-erd.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 erDiagram
@@ -381,6 +467,8 @@ erDiagram
     }
 ```
 
+</details>
+
 `GOALS` and `META` have no foreign keys — goals are independent of categories, and `meta`
 holds the singleton settings document plus bookkeeping keys.
 
@@ -401,6 +489,11 @@ the 30-day trend, `nextDate` backs the due-rule scan, and `createdAt` backs goal
 Nothing else is indexed, because nothing else is queried.
 
 ### 5.5 Dual-persistence data flow (DR-05 … DR-08)
+
+![Diagram — 5.5 Dual-persistence data flow (DR-05 … DR-08)](images/prd-13-dual-persistence-flow.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TD
@@ -425,12 +518,19 @@ flowchart TD
     HYDR --> MEM
 ```
 
+</details>
+
 **Why keep two copies.** IndexedDB is asynchronous, and the shell must pick the right theme
 *before* first paint to avoid a flash — that read has to be synchronous. The mirror also
 keeps the product usable where IndexedDB is blocked. The database always wins on boot
 (DR-02), so a stale mirror can never resurrect deleted data.
 
 ### 5.6 Sequence — boot and hydrate (DR-02, DR-06)
+
+![Diagram — 5.6 Sequence — boot and hydrate (DR-02, DR-06)](images/prd-14-boot-hydrate-sequence.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -470,10 +570,17 @@ sequenceDiagram
     end
 ```
 
+</details>
+
 The repaint is conditional (`done(true)` only when the data actually changed) so the first
 paint stays cheap and flash-free.
 
 ### 5.7 Sequence — save a transaction (DR-05, DR-07)
+
+![Diagram — 5.7 Sequence — save a transaction (DR-05, DR-07)](images/prd-15-save-sequence.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -501,7 +608,14 @@ sequenceDiagram
     D-->>S: true
 ```
 
+</details>
+
 ### 5.8 Sequence — write failure and degradation (DR-08)
+
+![Diagram — 5.8 Sequence — write failure and degradation (DR-08)](images/prd-16-degradation-sequence.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 sequenceDiagram
@@ -525,7 +639,14 @@ sequenceDiagram
     Note over S,L: keeps working in memory and in the mirror until storage is available.
 ```
 
+</details>
+
 ### 5.9 Data-flow diagram (level 1)
+
+![Diagram — 5.9 Data-flow diagram (level 1)](images/prd-17-dfd-level-1.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart LR
@@ -559,7 +680,14 @@ flowchart LR
     P8 --> U
 ```
 
+</details>
+
 ### 5.10 Money and currency rules (FR-01, FR-02)
+
+![Diagram — 5.10 Money and currency rules (FR-01, FR-02)](images/prd-18-money-rules.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TD
@@ -580,6 +708,8 @@ flowchart TD
     Compact --> Ex2["₹2.5 Cr · ₹2.5 L · ₹8.5k · ₹5k"]
 ```
 
+</details>
+
 | Rule | Example |
 | --- | --- |
 | Lakh/crore grouping at full precision | `₹1,23,457` |
@@ -594,6 +724,11 @@ for a plain count — it appears on stat cards and quick-add chips, not just cha
 
 ### 5.11 Export formats
 
+![Diagram — 5.11 Export formats](images/prd-19-export-formats.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 flowchart LR
     S[("state")] --> Csv["exportCsv()"]
@@ -605,7 +740,14 @@ flowchart LR
     J1 --> Imp["importJson() → normalize()<br/>→ writeCache() + persistNow()"]
 ```
 
+</details>
+
 ### 5.12 Deployment
+
+![Diagram — 5.12 Deployment](images/prd-20-deployment.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart LR
@@ -617,6 +759,8 @@ flowchart LR
     Br -.->|"typeface request only"| Net["fonts.googleapis.com"]
 ```
 
+</details>
+
 No API, no database server, no build pipeline. Data is scoped to the origin, which is why
 Settings can honestly report the engine and the schema back to the user.
 
@@ -625,6 +769,11 @@ Settings can honestly report the engine and the schema back to the user.
 ## 6. Experiences
 
 ### 6.1 End-to-end user journey
+
+![Diagram — 6.1 End-to-end user journey](images/prd-21-user-journey.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 journey
@@ -648,7 +797,14 @@ journey
       Export CSV for the accountant: 5: User
 ```
 
+</details>
+
 ### 6.2 Task flow — logging a spend
+
+![Diagram — 6.2 Task flow — logging a spend](images/prd-22-log-spend-task-flow.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 flowchart TD
@@ -665,6 +821,8 @@ flowchart TD
     Toast --> Later["Debounced IndexedDB write"]
     Later --> Done(["Row visible in Activity"])
 ```
+
+</details>
 
 ### 6.3 Empty, error and edge states
 
@@ -683,6 +841,11 @@ flowchart TD
 ## 7. Cross-cutting concerns
 
 ### 7.1 Accessibility (NFR-01 … NFR-03)
+
+![Diagram — 7.1 Accessibility (NFR-01 … NFR-03)](images/prd-23-accessibility-mindmap.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 mindmap
@@ -705,6 +868,8 @@ mindmap
       Signed amounts, not just red and green
 ```
 
+</details>
+
 ### 7.2 Motion, contrast and performance (NFR-04 … NFR-06)
 
 | Concern | Implementation |
@@ -725,6 +890,11 @@ rather than a promise.
 
 ## 8. Release plan
 
+![Diagram — 8. Release plan](images/prd-24-release-gantt.png)
+
+<details>
+<summary>Mermaid source</summary>
+
 ```mermaid
 gantt
     title Spendly delivery plan
@@ -744,7 +914,14 @@ gantt
     Recurring backlog recovery     :p3b, after p3a, 2d
 ```
 
+</details>
+
 ### 8.1 Requirement coverage
+
+![Diagram — 8.1 Requirement coverage](images/prd-25-requirement-coverage-pie.png)
+
+<details>
+<summary>Mermaid source</summary>
 
 ```mermaid
 pie showData
@@ -757,6 +934,8 @@ pie showData
     "Portability and settings" : 4
     "Accessibility" : 1
 ```
+
+</details>
 
 ---
 

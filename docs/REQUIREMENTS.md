@@ -197,6 +197,67 @@ Run order: `node --check assets/js/*.js` → smoke harness → jsdom harness.
 
 ## 8. Traceability matrix
 
+Every requirement group maps to a screen and to the module that satisfies it.
+
+![Diagram — 8. Traceability matrix](images/srs-01-traceability.png)
+
+<details>
+<summary>Mermaid source</summary>
+
+```mermaid
+flowchart LR
+    subgraph Req["Requirement groups"]
+        R1["FR-01 · FR-02 · FR-13<br/>Money and currency"]
+        R2["FR-04 · FR-05 · FR-06 · FR-07 · FR-10<br/>Capture and manage"]
+        R3["FR-03 · FR-08 · FR-09<br/>Budgets and alerts"]
+        R4["FR-11 · FR-12 · FR-14<br/>Search and reports"]
+        R5["FR-15 · FR-16 · FR-17 · FR-18 · FR-19<br/>Planning"]
+        R6["FR-20 · FR-21 · FR-22 · FR-23<br/>Portability and settings"]
+        R7["FR-24<br/>Accessibility"]
+        R8["DR-01 to DR-09<br/>Data layer"]
+    end
+
+    subgraph Code["Implementation"]
+        C1["store.js<br/>currency · money · methodLabel"]
+        C2["app.js<br/>sheets · list · toasts"]
+        C3["app.js<br/>renderBudgets · budgetStatus"]
+        C4["app.js · charts.js<br/>search · searchAll · charts"]
+        C5["app.js · store.js<br/>goals · recurring engine"]
+        C6["store.js<br/>exportCsv · exportJson · schema"]
+        C7["theme.css<br/>focus · contrast · motion"]
+        C8["db.js<br/>IndexedDB gateway"]
+    end
+
+    subgraph Proof["Verified by"]
+        V1["vm smoke harness<br/>~70 assertions"]
+        V2["jsdom end-to-end<br/>on index.html"]
+        V3["node --check<br/>syntax gate"]
+    end
+
+    R1 --> C1
+    R2 --> C2
+    R3 --> C3
+    R4 --> C4
+    R5 --> C5
+    R6 --> C6
+    R7 --> C7
+    R8 --> C8
+
+    C1 --> V1
+    C5 --> V1
+    C6 --> V1
+    C8 --> V1
+    C2 --> V2
+    C3 --> V2
+    C4 --> V2
+    C7 --> V2
+    C1 --> V3
+    C2 --> V3
+    C8 --> V3
+```
+
+</details>
+
 | Requirement | PRD section | Primary source |
 | --- | --- | --- |
 | FR-01 | Money & currency rules | [store.js](../assets/js/store.js#L20) |
