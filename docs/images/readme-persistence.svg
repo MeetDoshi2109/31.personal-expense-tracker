@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200" role="img" aria-label="Spendly dual-persistence: localStorage mirror writes instantly, IndexedDB writes debounced">
+  <defs>
+    <linearGradient id="nodeBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .dash { stroke-dasharray: 8 6; animation: flow 1.4s linear infinite; }
+    .dot1 { animation: ping 1.6s ease-in-out infinite; }
+    .dot2 { animation: ping 1.6s ease-in-out infinite .8s; }
+    .store { animation: breathe 3s ease-in-out infinite; }
+    @keyframes flow { to { stroke-dashoffset: -56; } }
+    @keyframes ping { 0%,100% { opacity: 0.3; r: 5; } 50% { opacity: 1; r: 8; } }
+    @keyframes breathe { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+  </style>
+
+  <rect width="800" height="200" rx="16" fill="#0F172A"/>
+
+  <!-- Source of truth: IndexedDB -->
+  <g class="store">
+    <rect x="40" y="50" width="240" height="110" rx="14" fill="url(#nodeBg)" stroke="#1E40AF" stroke-width="2"/>
+    <text x="160" y="85" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="18" font-weight="700" fill="#60A5FA">IndexedDB</text>
+    <text x="160" y="110" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" fill="#94A3B8">System of record</text>
+    <text x="160" y="132" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="11" fill="#64748B">6 stores · transactional</text>
+  </g>
+
+  <!-- App layer -->
+  <g>
+    <rect x="300" y="70" width="200" height="70" rx="14" fill="#1E293B" stroke="#334155" stroke-width="1.5"/>
+    <text x="400" y="100" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="16" font-weight="600" fill="#E2E8F0">Spendly app</text>
+    <text x="400" y="122" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="11" fill="#94A3B8">save() · flush()</text>
+  </g>
+
+  <!-- Mirror: localStorage -->
+  <g class="store" style="animation-delay:-1.5s">
+    <rect x="520" y="50" width="240" height="110" rx="14" fill="url(#nodeBg)" stroke="#059669" stroke-width="2"/>
+    <text x="640" y="85" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="18" font-weight="700" fill="#10B981">localStorage</text>
+    <text x="640" y="110" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" fill="#94A3B8">Synchronous mirror</text>
+    <text x="640" y="132" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="11" fill="#64748B">spendly.data.v1</text>
+  </g>
+
+  <!-- Arrows -->
+  <line class="dash" x1="280" y1="105" x2="300" y2="105" stroke="#3B82F6" stroke-width="2.5"/>
+  <polygon points="296,100 302,105 296,110" fill="#3B82F6"/>
+  <line class="dash" x1="500" y1="105" x2="520" y2="105" stroke="#10B981" stroke-width="2.5"/>
+  <polygon points="516,100 522,105 516,110" fill="#10B981"/>
+
+  <!-- Data pings -->
+  <circle class="dot1" cx="390" cy="105" r="5" fill="#3B82F6"/>
+  <circle class="dot2" cx="410" cy="105" r="5" fill="#10B981"/>
+
+  <text x="400" y="35" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="13" fill="#64748B">Every mutation writes both — mirror instantly, IndexedDB debounced 250 ms</text>
+</svg>
