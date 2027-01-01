@@ -9,13 +9,50 @@
   var icon = Icons.icon;
 
   /* ------------------------------------------------------------------ tabs */
+  /* `blurb` is the one line the first-run walkthrough reads out for the tab. */
   var TABS = [
-    { id: 'home', label: 'Home', icon: 'home', title: 'Overview' },
-    { id: 'transactions', label: 'Activity', icon: 'receipt', title: 'Transactions' },
-    { id: 'budgets', label: 'Budgets', icon: 'target', title: 'Budgets' },
-    { id: 'plan', label: 'Plan', icon: 'coins', title: 'Goals & recurring' },
-    { id: 'reports', label: 'Reports', icon: 'pie', title: 'Reports' },
-    { id: 'settings', label: 'Settings', icon: 'settings', title: 'Settings' }
+    {
+      id: 'home',
+      label: 'Home',
+      icon: 'home',
+      title: 'Overview',
+      blurb: 'Your month at a glance — what you have spent, what is left of the budget, and the newest entries.'
+    },
+    {
+      id: 'transactions',
+      label: 'Activity',
+      icon: 'receipt',
+      title: 'Transactions',
+      blurb: 'Every income and expense row, filterable by type, category and date, and searchable across all months.'
+    },
+    {
+      id: 'budgets',
+      label: 'Budgets',
+      icon: 'target',
+      title: 'Budgets',
+      blurb: 'Set a monthly ceiling plus a limit per category, and watch the progress bars change colour as you close in.'
+    },
+    {
+      id: 'plan',
+      label: 'Plan',
+      icon: 'coins',
+      title: 'Goals & recurring',
+      blurb: 'Savings goals with contributions, and recurring rules that post rent, bills and salary for you.'
+    },
+    {
+      id: 'reports',
+      label: 'Reports',
+      icon: 'pie',
+      title: 'Reports',
+      blurb: 'Charts and trends — category breakdown, month-over-month bars and a 30-day spending line.'
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: 'settings',
+      title: 'Settings',
+      blurb: 'Currency, theme, your name, backup and restore, and the storage engine details.'
+    }
   ];
 
   var SORT_OPTIONS = [
@@ -812,6 +849,12 @@
       '</section>' +
 
       '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:6px">Introduction</p>' +
+      '<p class="text-xs muted" style="margin-bottom:12px">The walkthrough explains what each of the six tabs is for. It runs on the first launch only, but you can replay it whenever you like.</p>' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="tour-replay">' + icon('sparkle', 16) + 'Replay the walkthrough</button>' +
+      '</section>' +
+
+      '<section class="card">' +
       '<p class="section__title" style="margin-bottom:6px">Storage engine</p>' +
       '<p class="text-xs muted" style="margin-bottom:12px">Transactions, budgets, goals and recurring rules live in a browser database. A localStorage mirror keeps the pre-paint theme in sync and covers browsers where IndexedDB is blocked.</p>' +
       '<dl class="kv">' +
@@ -1027,6 +1070,156 @@
         if (ok) ok.addEventListener('click', function () { closeSheet(); opts.onConfirm(); });
       }
     });
+  }
+
+  /* ------------------------------------------------- first-run walkthrough */
+  /* Opens once on a fresh install and is replayable from Settings. The content
+     is derived from TABS, so the walkthrough can never drift from the tab bar
+     it describes. */
+  var TOUR_INTRO = {
+    icon: 'sparkle',
+    eyebrow: 'Welcome',
+    title: 'Meet Spendly',
+    text: 'Six tabs do the work. This short walkthrough points at each one in turn — it takes a few seconds, and you can replay it from Settings whenever you like.'
+  };
+
+  var tour = null;
+  var tourReturn = null;
+
+  function tourSteps() {
+    return [TOUR_INTRO].concat(
+      TABS.map(function (t) {
+        return { icon: t.icon, eyebrow: t.label + ' tab', title: t.title, text: t.blurb, tabId: t.id };
+      })
+    );
+  }
+
+  function renderTour() {
+    var steps = tourSteps();
+    var i = Math.max(0, Math.min(tour.step, steps.length - 1));
+    var step = steps[i];
+    var last = i === steps.length - 1;
+
+    /* A restatement of the real tab bar, so each step can point at its target. */
+    var strip =
+      '<div class="tour__tabs" role="group" aria-label="The six Spendly tabs">' +
+      TABS.map(function (t) {
+        var on = step.tabId === t.id;
+        return (
+          '<button type="button" class="tour__tab" data-action="tour-go" data-tab="' + esc(t.id) + '" ' +
+          'aria-current="' + (on ? 'true' : 'false') + '">' +
+          '<span class="tour__tab-icon" aria-hidden="true">' + icon(t.icon, 20) + '</span>' +
+          '<span>' + esc(t.label) + '</span>' +
+          '</button>'
+        );
+      }).join('') +
+      '</div>';
+
+    var dots =
+      '<div class="tour__dots" aria-hidden="true">' +
+      steps.map(function (s, n) {
+        return '<span class="tour__dot"' + (n === i ? ' data-current="true"' : '') + '></span>';
+      }).join('') +
+      '</div>';
+
+    return (
+      '<div class="tour" id="tour">' +
+      '<div class="tour__panel" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-text">' +
+      '<p class="tour__eyebrow">' + esc(step.eyebrow) + ' &middot; step ' + (i + 1) + ' of ' + steps.length + '</p>' +
+      strip +
+      '<div class="tour__body">' +
+      '<span class="tour__badge" aria-hidden="true">' + icon(step.icon, 24) + '</span>' +
+      '<div>' +
+      '<h2 class="tour__title" id="tour-title" tabindex="-1">' + esc(step.title) + '</h2>' +
+      '<p class="tour__text" id="tour-text">' + esc(step.text) + '</p>' +
+      '</div>' +
+      '</div>' +
+      dots +
+      '<div class="tour__foot">' +
+      '<button type="button" class="btn btn--ghost" data-action="tour-skip">Skip</button>' +
+      '<div class="row" style="gap:8px">' +
+      (i > 0
+        ? '<button type="button" class="btn btn--secondary" data-action="tour-prev">' +
+          icon('chevronLeft', 16) + 'Back</button>'
+        : '') +
+      '<button type="button" class="btn btn--primary" data-action="tour-next">' +
+      (last ? 'Start tracking' : 'Next' + icon('chevronRight', 16)) +
+      '</button>' +
+      '</div>' +
+      '</div>' +
+      '<p class="tour__hint">Arrow keys move between steps, Esc skips. Replay it any time from Settings.</p>' +
+      '</div>' +
+      '</div>'
+    );
+  }
+
+  function paintTour() {
+    $('#tour-root').innerHTML = renderTour();
+    /* Move focus to the step heading: it announces the new step and keeps Tab
+       order inside the dialog instead of back at the top of the document. */
+    var title = $('#tour-title');
+    if (title) title.focus();
+  }
+
+  function openTour() {
+    if (tour) return;
+    closeSheet();
+    tourReturn = document.activeElement;
+    tour = { step: 0 };
+    document.addEventListener('keydown', tourOnKeydown, true);
+    paintTour();
+  }
+
+  function closeTour() {
+    if (!tour) return;
+    tour = null;
+    $('#tour-root').innerHTML = '';
+    document.removeEventListener('keydown', tourOnKeydown, true);
+    /* Seen or skipped — either way it does not come back on its own. */
+    Store.updateSettings({ tourSeen: true });
+    if (tourReturn && tourReturn.focus) tourReturn.focus();
+    tourReturn = null;
+  }
+
+  function tourGo(step) {
+    if (!tour) return;
+    tour.step = Math.max(0, Math.min(step, tourSteps().length - 1));
+    paintTour();
+  }
+
+  function tourNext() {
+    if (!tour) return;
+    if (tour.step >= tourSteps().length - 1) closeTour();
+    else tourGo(tour.step + 1);
+  }
+
+  function tourPrev() {
+    if (tour) tourGo(tour.step - 1);
+  }
+
+  function tourOnKeydown(event) {
+    if (!tour) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeTour();
+      return;
+    }
+    if (event.key === 'ArrowRight') { event.preventDefault(); tourNext(); return; }
+    if (event.key === 'ArrowLeft') { event.preventDefault(); tourPrev(); return; }
+    if (event.key !== 'Tab') return;
+    var root = $('#tour');
+    if (!root) return;
+    var focusables = root.querySelectorAll('button:not([disabled])');
+    if (!focusables.length) return;
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   /* --------------------------------------------------- transaction form */
@@ -1760,6 +1953,20 @@
     if (action === 'go-budgets') { ui.tab = 'budgets'; render(); return; }
     if (action === 'go-plan') { ui.tab = 'plan'; render(); return; }
 
+    if (action === 'tour-next') { tourNext(); return; }
+    if (action === 'tour-prev') { tourPrev(); return; }
+    if (action === 'tour-skip') { closeTour(); return; }
+    if (action === 'tour-replay') { openTour(); return; }
+    if (action === 'tour-go') {
+      /* Step 0 is the welcome card, so tab n sits at step n + 1. */
+      var tourStep = 0;
+      for (var ti = 0; ti < TABS.length; ti++) {
+        if (TABS[ti].id === trigger.dataset.tab) tourStep = ti + 1;
+      }
+      tourGo(tourStep);
+      return;
+    }
+
     if (action === 'search-scope') {
       /* FR-14: flip the Activity search between the visible month and all time. */
       ui.allMonths = !ui.allMonths;
@@ -2063,10 +2270,14 @@
     render();
 
     Store.hydrate(function (changed) {
-      if (!changed) return;
-      applyTheme();
-      ui.month = defaultMonth();
-      render({ keepScroll: true });
+      if (changed) {
+        applyTheme();
+        ui.month = defaultMonth();
+        render({ keepScroll: true });
+      }
+      /* First run only. Deferred past hydration so a returning user whose cache
+         was cleared is not walked through the tabs a second time. */
+      if (!Store.getState().settings.tourSeen) openTour();
     });
   }
 

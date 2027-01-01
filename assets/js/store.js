@@ -230,7 +230,9 @@
         currency: 'INR',
         theme: 'dark',
         monthlyBudget: DEFAULT_MONTHLY_BUDGET,
-        userName: ''
+        userName: '',
+        /* False until the first-run walkthrough has been seen or skipped. */
+        tourSeen: false
       },
       categories: DEFAULT_CATEGORIES.map(function (c) { return Object.assign({}, c); }),
       budgets: Object.assign({}, DEFAULT_BUDGETS),
@@ -247,7 +249,9 @@
         currency: 'INR',
         theme: 'dark',
         monthlyBudget: DEFAULT_MONTHLY_BUDGET,
-        userName: ''
+        userName: '',
+        /* False until the first-run walkthrough has been seen or skipped. */
+        tourSeen: false
       },
       categories: DEFAULT_CATEGORIES.map(function (c) { return Object.assign({}, c); }),
       budgets: Object.assign({}, DEFAULT_BUDGETS),
