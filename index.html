@@ -91,6 +91,8 @@
       </div>
     </noscript>
 
+    <!-- db.js must load before store.js: Store hydrates from IndexedDB on boot. -->
+    <script src="assets/js/db.js" defer></script>
     <script src="assets/js/store.js" defer></script>
     <script src="assets/js/charts.js" defer></script>
     <script src="assets/js/icons.js" defer></script>

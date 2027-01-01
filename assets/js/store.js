@@ -897,20 +897,23 @@
     return sign + cur.symbol + body;
   }
 
-  /* Compact form for chart axes. Rupees use lakh/crore, not thousands. */
+  /* Compact form for tight UI (stat cards, quick-add chips, chart axes). Rupees
+     use lakh/crore, not thousands, and the symbol is always carried so a bare
+     "2.5 L" can never be mistaken for a plain number. */
   function moneyCompact(value) {
     var cur = currency();
     var n = Number(value) || 0;
     var abs = Math.abs(n);
+    var sign = n < 0 ? '-' : '';
     function trim(txt) { return txt.replace(/\.0$/, ''); }
     if (cur.code === 'INR') {
-      if (abs >= 10000000) return trim((n / 10000000).toFixed(1)) + ' Cr';
-      if (abs >= 100000) return trim((n / 100000).toFixed(1)) + ' L';
-      if (abs >= 1000) return trim((n / 1000).toFixed(0)) + 'k';
-      return String(Math.round(n));
+      if (abs >= 10000000) return sign + cur.symbol + trim((abs / 10000000).toFixed(1)) + ' Cr';
+      if (abs >= 100000) return sign + cur.symbol + trim((abs / 100000).toFixed(1)) + ' L';
+      if (abs >= 1000) return sign + cur.symbol + trim((abs / 1000).toFixed(1)) + 'k';
+      return sign + cur.symbol + String(Math.round(abs));
     }
-    if (abs >= 10000) return trim((n / 1000).toFixed(abs >= 100000 ? 0 : 1)) + 'k';
-    return String(Math.round(n));
+    if (abs >= 10000) return sign + cur.symbol + trim((abs / 1000).toFixed(abs >= 100000 ? 0 : 1)) + 'k';
+    return sign + cur.symbol + String(Math.round(abs));
   }
 
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

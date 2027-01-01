@@ -1037,6 +1037,142 @@ svg {
   -webkit-backdrop-filter: blur(8px);
 }
 
+/* Auto-posted marker on a transaction row (recurring engine output). */
+.tx__tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-secondary) 26%, transparent);
+  color: var(--color-foreground);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
+/* Recurring rule row: same list rhythm as a transaction, but holds controls. */
+.rec {
+  cursor: default;
+}
+
+/* ---------------------------------------------------- 13b. Goals & toggles */
+.goal__icon {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+}
+
+.goal__name {
+  font-size: 14.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal__when {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  white-space: nowrap;
+}
+
+/* Toggle switch — pause / resume a recurring rule. The hit area stays 44x44
+   even though the visual track is smaller. */
+.switch {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.switch__track {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-muted-foreground) 42%, transparent);
+  transition: background var(--dur-base) var(--ease-standard);
+}
+
+.switch[aria-checked="true"] .switch__track {
+  background: var(--color-accent-strong);
+}
+
+.switch__thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.switch[aria-checked="true"] .switch__thumb {
+  transform: translateX(16px);
+}
+
+/* Square icon / colour chips inside the goal sheet. */
+.chip--icon,
+.chip--swatch {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+.chip--swatch .chip__dot {
+  width: 16px;
+  height: 16px;
+}
+
+/* Key-value list (Settings → Storage engine). */
+.kv {
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+}
+
+.kv__row:last-child {
+  border-bottom: 0;
+}
+
+.kv dt {
+  color: var(--color-muted-foreground);
+}
+
+.kv dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
 /* --------------------------------------------------------------- 14. Charts */
 .chart {
   display: flex;
@@ -1196,7 +1332,7 @@ svg {
   position: relative;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   align-items: stretch;
   gap: 2px;
   min-height: var(--tabbar-h);

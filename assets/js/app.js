@@ -13,6 +13,7 @@
     { id: 'home', label: 'Home', icon: 'home', title: 'Overview' },
     { id: 'transactions', label: 'Activity', icon: 'receipt', title: 'Transactions' },
     { id: 'budgets', label: 'Budgets', icon: 'target', title: 'Budgets' },
+    { id: 'plan', label: 'Plan', icon: 'coins', title: 'Goals & recurring' },
     { id: 'reports', label: 'Reports', icon: 'pie', title: 'Reports' },
     { id: 'settings', label: 'Settings', icon: 'settings', title: 'Settings' }
   ];
@@ -24,20 +25,27 @@
     { id: 'amount-asc', label: 'Lowest amount' }
   ];
 
+  /* Goal styling choices. Names must exist in icons.js — no emoji, one family. */
+  var GOAL_ICONS = ['target', 'shield', 'plane', 'laptop', 'home', 'car', 'gift', 'heart', 'book', 'coins', 'user', 'bell'];
+  var GOAL_COLORS = ['#22c55e', '#06b6d4', '#8b5cf6', '#f97316', '#3b82f6', '#ec4899', '#f59e0b', '#14b8a6'];
+  var CONTRIBUTE_QUICK = [500, 1000, 2500, 5000];
+
   var ui = {
     tab: 'home',
     month: Store.currentMonthKey(),
     q: '',
     type: 'all',
     category: 'all',
-    sort: 'date-desc'
+    sort: 'date-desc',
+    /* FR-14: search every month, not just the one on screen. */
+    allMonths: false
   };
 
   var sheet = null;
   var lastFocused = null;
-  /* Handle on the currently mounted transaction form, so delegated clicks in
-     the sheet can update its live draft without re-reading or losing it. */
-  var activeTxForm = null;
+  /* Handle on the form currently mounted in the sheet, so delegated clicks can
+     update its live draft without re-reading the DOM or losing what was typed. */
+  var activeForm = null;
 
   /* --------------------------------------------------------------- helpers */
   function $(sel, root) {
@@ -87,19 +95,8 @@
     return '<span class="delta delta--down">' + icon('check', 13) + 'On track</span>';
   }
 
-  function methodLabel(id) {
-    for (var i = 0; i < Store.PAYMENT_METHODS.length; i++) {
-      if (Store.PAYMENT_METHODS[i].id === id) return Store.PAYMENT_METHODS[i].label;
-    }
-    return 'Card';
-  }
-
-  function methodIcon(id) {
-    if (id === 'cash') return 'cash';
-    if (id === 'transfer') return 'transfer';
-    if (id === 'wallet') return 'phone';
-    return 'card';
-  }
+  /* Payment-method labels live in the data layer (Store.methodLabel), so the
+     chip copy and the CSV export can never drift apart. */
 
   /* Lets cards animate in one after another without overwhelming the eye. */
   function stagger(container) {
@@ -141,6 +138,37 @@
     );
   }
 
+  /* Shared validation fragments for the goal and recurring sheets. Error keys
+     match the form field ids, so the summary links can focus the right control. */
+  function errorSummaryHtml(errors) {
+    var keys = Object.keys(errors);
+    if (!keys.length) return '';
+    return (
+      '<div class="error-summary" role="alert" tabindex="-1" id="error-summary">' +
+      '<p class="error-summary__title">' + icon('alert', 18) + 'There is a problem</p>' +
+      '<ul>' + keys.map(function (k) {
+        return '<li><a href="#f-' + k + '" data-action="focus-field" data-field="' + k + '">' + esc(errors[k]) + '</a></li>';
+      }).join('') + '</ul></div>'
+    );
+  }
+
+  function fieldErrorHtml(name, errors) {
+    if (!errors[name]) return '';
+    return '<p class="field__error" id="e-' + name + '" role="alert">' + icon('alert', 14) + esc(errors[name]) + '</p>';
+  }
+
+  /* Reads a typed amount without letting punctuation or blanks through. */
+  function readAmount(raw) {
+    return Number(String(raw == null ? '' : raw).replace(/,/g, '').trim());
+  }
+
+  /* A recurring rule bills weekly or monthly; normalise both to a month so the
+     plan screen can add them up in one column. */
+  function monthlyEquivalent(rule) {
+    var amount = Number(rule.amount) || 0;
+    return rule.frequency === 'weekly' ? (amount * 52) / 12 : amount;
+  }
+
   /* --------------------------------------------------------------- pieces */
   function txRow(t) {
     var c = Store.category(t.categoryId);
@@ -152,7 +180,8 @@
       icon(c.icon, 20) + '</span>' +
       '<span class="tx__body">' +
       '<span class="tx__title">' + esc(t.note || c.name) + '</span>' +
-      '<span class="tx__meta">' + esc(c.name) + ' · ' + esc(methodLabel(t.method)) + '</span>' +
+      '<span class="tx__meta">' + esc(c.name) + ' · ' + esc(Store.methodLabel(t.method)) +
+      (t.auto ? ' · <span class="tx__tag">Auto</span>' : '') + '</span>' +
       '</span>' +
       '<span class="tx__amount tnum' + (isIncome ? ' tx__amount--in' : '') + '">' +
       (isIncome ? '+' : '−') + esc(Store.money(t.amount)) +
@@ -221,6 +250,36 @@
     var daysLeft = Math.max(0, Store.daysInMonth(key) - trend.daysElapsed);
     var recent = Store.monthTransactions(key).slice(0, 5);
     var topCat = cats.rows[0];
+
+    /* Savings goals get a compact strip here; the Plan tab holds the full set. */
+    var goalsSummary = Store.goalsSummary();
+    var goalStrip = '';
+    if (goalsSummary.count) {
+      var goalPct = goalsSummary.ratio * 100;
+      goalStrip =
+        '<section class="section">' +
+        '<div class="section__head"><h2 class="section__title">Savings goals</h2>' +
+        '<button type="button" class="section__action" data-action="go-plan">See all</button></div>' +
+        '<div class="card">' +
+        '<div class="row row--between" style="align-items:baseline">' +
+        '<span class="text-sm muted">Saved across ' + goalsSummary.count + ' goal' + (goalsSummary.count === 1 ? '' : 's') + '</span>' +
+        '<span class="text-sm tnum">' + esc(Store.money(goalsSummary.saved)) + ' / ' + esc(Store.money(goalsSummary.target)) + '</span>' +
+        '</div>' +
+        '<div class="progress" style="margin:10px 0 16px" role="img" aria-label="All goals: ' + goalPct.toFixed(0) + ' percent saved">' +
+        '<div class="progress__bar" style="width:' + goalPct.toFixed(1) + '%"></div></div>' +
+        '<div style="display:flex;flex-direction:column;gap:12px">' +
+        Store.goals().slice(0, 2).map(function (g) {
+          var p = Store.goalProgress(g);
+          return '<div class="progress-row">' +
+            '<div class="progress-row__meta">' +
+            '<span class="progress-row__name">' + esc(g.name) + '</span>' +
+            '<span class="progress-row__amount tnum">' + (p.ratio * 100).toFixed(0) + '% · ' + esc(Store.money(p.remaining)) + ' to go</span>' +
+            '</div>' +
+            '<div class="progress"><div class="progress__bar" style="width:' + (p.ratio * 100).toFixed(1) + '%;background:' + g.color + '"></div></div>' +
+            '</div>';
+        }).join('') +
+        '</div></div></section>';
+    }
 
     var alertBanner = '';
     if (overBudget) {
@@ -307,6 +366,8 @@
         label: 'Where it went'
       }) +
 
+      goalStrip +
+
       '<section class="section">' +
       '<div class="section__head"><h2 class="section__title">Recent activity</h2>' +
       '<button type="button" class="section__action" data-action="go-transactions">See all</button></div>' +
@@ -323,7 +384,8 @@
   /* -------------------------------------------------- screen: transactions */
   function renderTransactions() {
     var key = ui.month;
-    var list = Store.search(key, ui.q);
+    /* Scope switch (FR-14): the month on screen, or every month on record. */
+    var list = ui.allMonths ? Store.searchAll(ui.q) : Store.search(key, ui.q);
     if (ui.type !== 'all') list = list.filter(function (t) { return t.type === ui.type; });
     if (ui.category !== 'all') list = list.filter(function (t) { return t.categoryId === ui.category; });
 
@@ -336,12 +398,14 @@
     });
 
     var totals = Store.monthTotals(key);
+    var scopeTotal = ui.allMonths ? Store.transactions().length : totals.count;
+    var shownExpense = list.reduce(function (s, t) { return t.type === 'expense' ? s + t.amount : s; }, 0);
     var catOptions = [{ id: 'all', name: 'All categories' }].concat(Store.categories());
     var sortLabel = 'Newest first';
     SORT_OPTIONS.forEach(function (o) { if (o.id === ui.sort) sortLabel = o.label; });
 
     return (
-      monthStepper() +
+      (ui.allMonths ? '' : monthStepper()) +
 
       '<div class="field">' +
       '<label class="sr-only" for="tx-search">Search transactions</label>' +
@@ -350,6 +414,17 @@
       '<input class="input" id="tx-search" type="search" data-field="q" value="' + esc(ui.q) + '" ' +
       'placeholder="Search notes, categories or amounts" style="padding-left:44px" autocomplete="off">' +
       '</div></div>' +
+
+      '<div class="row row--between card" style="padding:10px 14px">' +
+      '<div class="grow" style="min-width:0">' +
+      '<p class="text-sm">Search all months</p>' +
+      '<p class="text-xs muted">' + (ui.allMonths ? 'Looking across your whole history' : 'Limited to ' + esc(Store.monthLabel(key))) + '</p>' +
+      '</div>' +
+      '<button type="button" class="switch" role="switch" aria-checked="' + (ui.allMonths ? 'true' : 'false') + '" ' +
+      'data-action="search-scope" aria-label="Search all months">' +
+      '<span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>' +
+      '</button>' +
+      '</div>' +
 
       '<div class="row wrap" style="gap:8px">' +
       '<div class="segmented" role="group" aria-label="Filter by type" style="flex:1;min-width:200px">' +
@@ -379,8 +454,8 @@
 
       '<div class="row row--between">' +
       '<p class="text-sm muted"><strong class="tnum">' + list.length + '</strong> of <strong class="tnum">' +
-      totals.count + '</strong> transactions</p>' +
-      '<p class="text-sm tnum">Total <strong>' + esc(Store.money(totals.expense)) + '</strong></p>' +
+      scopeTotal + '</strong> transactions' + (ui.allMonths ? ' (all months)' : '') + '</p>' +
+      '<p class="text-sm tnum">Total <strong>' + esc(Store.money(shownExpense)) + '</strong></p>' +
       '</div>' +
 
       '<p class="sr-only" role="status" aria-live="polite">' + list.length + ' transactions shown. Sorted by ' + esc(sortLabel) + '.</p>' +
@@ -544,12 +619,145 @@
     );
   }
 
+  /* --------------------------------------------------------- screen: plan */
+  function goalCard(goal) {
+    var p = Store.goalProgress(goal);
+    var pct = p.ratio * 100;
+    var when = goal.deadline
+      ? '<span class="goal__when">' + icon('calendar', 13) + ' ' + esc(Store.dateLabel(goal.deadline)) + ' · ' + esc(Store.relativeDays(goal.deadline)) + '</span>'
+      : '<span class="goal__when">No target date</span>';
+    return (
+      '<article class="card goal">' +
+      '<div class="row row--between" style="align-items:flex-start">' +
+      '<div class="row grow" style="gap:10px;min-width:0">' +
+      '<span class="goal__icon" style="background:' + goal.color + '22;color:' + goal.color + '" aria-hidden="true">' + icon(goal.icon, 20) + '</span>' +
+      '<div class="grow" style="min-width:0">' +
+      '<p class="goal__name">' + esc(goal.name) + '</p>' +
+      when +
+      '</div>' +
+      '</div>' +
+      (p.complete ? '<span class="delta delta--down">' + icon('check', 13) + 'Reached</span>' : '') +
+      '</div>' +
+      '<div class="progress" style="margin:12px 0 8px" role="img" aria-label="' + esc(goal.name) + ': ' + pct.toFixed(0) + ' percent saved">' +
+      '<div class="progress__bar" style="width:' + pct.toFixed(1) + '%;background:' + goal.color + '"></div>' +
+      '</div>' +
+      '<div class="row row--between">' +
+      '<span class="text-xs muted tnum">' + esc(Store.money(goal.saved)) + ' of ' + esc(Store.money(goal.target)) + '</span>' +
+      '<span class="text-xs tnum">' + pct.toFixed(0) + '%</span>' +
+      '</div>' +
+      '<div class="row" style="gap:8px;margin-top:12px">' +
+      '<button type="button" class="btn btn--secondary btn--sm grow" data-action="goal-contribute" data-id="' + esc(goal.id) + '">' +
+      icon('plus', 15) + 'Add money</button>' +
+      '<button type="button" class="icon-btn" data-action="goal-edit" data-id="' + esc(goal.id) + '" ' +
+      'aria-label="Edit goal ' + esc(goal.name) + '">' + icon('pencil', 18) + '</button>' +
+      '</div>' +
+      '</article>'
+    );
+  }
+
+  function recurringRow(rule) {
+    var c = Store.category(rule.categoryId);
+    var isIncome = rule.type === 'income';
+    var overdue = rule.active && rule.nextDate <= Store.today();
+    var amountText = (isIncome ? '+' : '−') + Store.money(rule.amount);
+    return (
+      '<div class="tx rec">' +
+      '<span class="tx__icon" style="background:' + c.color + '22;color:' + c.color + '" aria-hidden="true">' + icon(c.icon, 20) + '</span>' +
+      '<span class="tx__body">' +
+      '<span class="tx__title">' + esc(rule.note || c.name) + '</span>' +
+      '<span class="tx__meta">' +
+      esc(amountText) + ' · ' + (rule.frequency === 'weekly' ? 'Weekly' : 'Monthly') +
+      (rule.active
+        ? ' · <span' + (overdue ? ' class="neg"' : '') + '>next ' + esc(Store.dateLabel(rule.nextDate)) + ' (' + esc(Store.relativeDays(rule.nextDate)) + ')</span>'
+        : ' · <span class="muted">paused</span>') +
+      '</span>' +
+      '</span>' +
+      '<button type="button" class="switch" role="switch" aria-checked="' + (rule.active ? 'true' : 'false') + '" ' +
+      'data-action="rec-toggle" data-id="' + esc(rule.id) + '" ' +
+      'aria-label="' + (rule.active ? 'Pause' : 'Resume') + ' ' + esc(rule.note || c.name) + '">' +
+      '<span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>' +
+      '</button>' +
+      '<button type="button" class="icon-btn" data-action="rec-edit" data-id="' + esc(rule.id) + '" ' +
+      'aria-label="Edit ' + esc(rule.note || c.name) + '">' + icon('pencil', 18) + '</button>' +
+      '</div>'
+    );
+  }
+
+  function renderPlan() {
+    var goals = Store.goals();
+    var summary = Store.goalsSummary();
+    var rules = Store.recurring().slice().sort(function (a, b) {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return a.nextDate < b.nextDate ? -1 : 1;
+    });
+    var due = Store.dueRecurring();
+    var monthlyOut = rules.reduce(function (s, r) {
+      return r.active && r.type !== 'income' ? s + monthlyEquivalent(r) : s;
+    }, 0);
+    var monthlyIn = rules.reduce(function (s, r) {
+      return r.active && r.type === 'income' ? s + monthlyEquivalent(r) : s;
+    }, 0);
+
+    return (
+      '<section class="stat-grid">' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('target', 15) + '</span>Goals</div>' +
+      '<p class="stat__value tnum">' + summary.count + '</p>' +
+      '<p class="text-xs muted">' + (summary.complete ? summary.complete + ' reached' : 'in progress') + '</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('coins', 15) + '</span>Set aside</div>' +
+      '<p class="stat__value tnum">' + esc(Store.moneyCompact(summary.saved)) + '</p>' +
+      '<p class="text-xs muted tnum">of ' + esc(Store.moneyCompact(summary.target)) + ' target</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('receipt', 15) + '</span>Recurring out</div>' +
+      '<p class="stat__value tnum">' + esc(Store.moneyCompact(monthlyOut)) + '</p>' +
+      '<p class="text-xs muted">per month</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('bell', 15) + '</span>Due now</div>' +
+      '<p class="stat__value tnum">' + due.length + '</p>' +
+      '<p class="text-xs muted">' + (due.length ? 'ready to post' : 'all caught up') + '</p></article>' +
+      '</section>' +
+
+      '<section class="section">' +
+      '<div class="section__head"><h2 class="section__title">Savings goals</h2>' +
+      '<button type="button" class="section__action" data-action="goal-add">' + icon('plus', 15) + 'New goal</button></div>' +
+      (goals.length
+        ? '<div style="display:flex;flex-direction:column;gap:12px">' + goals.map(goalCard).join('') + '</div>'
+        : '<div class="card"><div class="empty"><div class="empty__icon">' + icon('target', 24) + '</div>' +
+          '<p class="empty__title">No savings goals yet</p>' +
+          '<p class="empty__text">Track what you are putting money aside for — a trip, a laptop, an emergency fund.</p>' +
+          '<button type="button" class="btn btn--primary" data-action="goal-add">Create a goal</button></div></div>') +
+      '</section>' +
+
+      '<section class="card card--flush">' +
+      '<header class="day-head">' +
+      '<span>Recurring &amp; bills</span>' +
+      '<span class="tnum">' + esc(Store.money(monthlyIn)) + ' in / ' + esc(Store.money(monthlyOut)) + ' out</span>' +
+      '</header>' +
+      (rules.length
+        ? '<div class="list">' + rules.map(recurringRow).join('') + '</div>'
+        : '<div class="empty"><div class="empty__icon">' + icon('calendar', 24) + '</div>' +
+          '<p class="empty__title">No recurring rules</p>' +
+          '<p class="empty__text">Add rent, salary or a subscription and Spendly posts it for you every month.</p></div>') +
+      '<div class="card__pad row wrap" style="gap:8px;border-top:1px solid var(--color-border)">' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="rec-add">' + icon('plus', 16) + 'Add rule</button>' +
+      (due.length
+        ? '<button type="button" class="btn btn--primary btn--sm" data-action="rec-post-due">' +
+          icon('download', 16) + 'Post ' + due.length + ' due</button>'
+        : '') +
+      '</div>' +
+      '</section>' +
+
+      '<p class="text-xs muted">Recurring rules post automatically whenever Spendly starts, so a rule never quietly falls behind.</p>'
+    );
+  }
+
   /* ------------------------------------------------------ screen: settings */
   function renderSettings() {
     var s = Store.getState().settings;
     var theme = s.theme === 'light' ? 'light' : 'dark';
     var txCount = Store.transactions().length;
     var catCount = Store.categories().length;
+    var goalCount = Store.goals().length;
+    var recCount = Store.recurring().length;
+    var sch = Store.schema();
+    var engineLabel = sch.engine === 'IndexedDB' ? 'IndexedDB (browser database)' : 'localStorage (fallback)';
 
     return (
       '<section class="card">' +
@@ -591,14 +799,30 @@
 
       '<section class="card">' +
       '<p class="section__title" style="margin-bottom:6px">Your data</p>' +
-      '<p class="text-xs muted" style="margin-bottom:12px">Stored only in this browser (' + txCount + ' transactions, ' + catCount + ' categories). Back it up before clearing your browser data.</p>' +
+      '<p class="text-xs muted" style="margin-bottom:12px">Stored only in this browser (' + txCount + ' transactions, ' + catCount + ' categories, ' +
+      goalCount + ' goals, ' + recCount + ' recurring rules). Back it up before clearing your browser data.</p>' +
       '<div class="row wrap" style="gap:8px">' +
       '<button type="button" class="btn btn--secondary btn--sm" data-action="export">' + icon('download', 16) + 'Export JSON</button>' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="export-csv">' + icon('download', 16) + 'Export CSV</button>' +
       '<button type="button" class="btn btn--secondary btn--sm" data-action="import">' + icon('upload', 16) + 'Import JSON</button>' +
       '<button type="button" class="btn btn--secondary btn--sm" data-action="sample">' + icon('sparkle', 16) + 'Load sample data</button>' +
       '<button type="button" class="btn btn--danger btn--sm" data-action="reset">' + icon('trash', 16) + 'Clear all data</button>' +
       '</div>' +
       '<input type="file" id="import-file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true">' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:6px">Storage engine</p>' +
+      '<p class="text-xs muted" style="margin-bottom:12px">Transactions, budgets, goals and recurring rules live in a browser database. A localStorage mirror keeps the pre-paint theme in sync and covers browsers where IndexedDB is blocked.</p>' +
+      '<dl class="kv">' +
+      '<div class="kv__row"><dt>Engine</dt><dd>' + esc(engineLabel) + '</dd></div>' +
+      '<div class="kv__row"><dt>Database</dt><dd class="break-any">' + esc(sch.name) + '</dd></div>' +
+      '<div class="kv__row"><dt>Schema version</dt><dd class="tnum">' + esc(String(sch.version)) + '</dd></div>' +
+      '<div class="kv__row"><dt>Object stores</dt><dd>' + esc(sch.stores.join(', ')) + '</dd></div>' +
+      '</dl>' +
+      '<div class="row wrap" style="gap:8px;margin-top:12px">' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="db-flush">' + icon('check', 16) + 'Write now</button>' +
+      '</div>' +
       '</section>' +
 
       '<section class="card">' +
@@ -617,6 +841,7 @@
     home: renderHome,
     transactions: renderTransactions,
     budgets: renderBudgets,
+    plan: renderPlan,
     reports: renderReports,
     settings: renderSettings
   };
@@ -737,7 +962,7 @@
     if (lastFocused && lastFocused.focus) lastFocused.focus();
     sheet = null;
     lastFocused = null;
-    activeTxForm = null;
+    activeForm = null;
   }
 
   function sheetOnKeydown(event) {
@@ -894,11 +1119,11 @@
   function openTxSheet(existing) {
     var isEdit = !!existing;
     var draft = existing
-      ? { type: existing.type, amount: existing.amount, categoryId: existing.categoryId, date: existing.date, note: existing.note, method: existing.method || 'card' }
-      : { type: 'expense', amount: '', categoryId: '', date: Store.today(), note: '', method: 'card' };
+      ? { type: existing.type, amount: existing.amount, categoryId: existing.categoryId, date: existing.date, note: existing.note, method: existing.method || 'upi' }
+      : { type: 'expense', amount: '', categoryId: '', date: Store.today(), note: '', method: 'upi' };
     var errors = {};
 
-    activeTxForm = {
+    activeForm = {
       /* Switching Expense <-> Income rebuilds the form from the live draft, so
          the typed amount, note, date and method survive, and edit mode holds. */
       setType: function (type) {
@@ -1097,6 +1322,343 @@
   }
 
   /* ---------------------------------------------------------------- theme */
+  /* ---------------------------------------------------------- goal sheets */
+  function bindInput(root, selector, onValue) {
+    var el = root.querySelector(selector);
+    if (!el) return null;
+    el.addEventListener('input', function () { onValue(el.value); });
+    el.addEventListener('change', function () { onValue(el.value); });
+    return el;
+  }
+
+  function amountField(name, label, value, errors, opts) {
+    opts = opts || {};
+    var symbol = esc(Store.currency().symbol);
+    return (
+      '<div class="field' + (errors[name] ? ' field--invalid' : '') + '" id="f-' + name + '">' +
+      '<label class="field__label" for="' + name + '">' + esc(label) + '</label>' +
+      '<div class="amount-wrap">' +
+      '<span class="amount-wrap__symbol tnum" aria-hidden="true">' + symbol + '</span>' +
+      '<input class="input tnum' + (opts.hero ? ' input--amount' : '') + '" id="' + name + '" type="text" ' +
+      'inputmode="decimal" value="' + esc(value === '' || value == null ? '' : String(value)) + '" ' +
+      'placeholder="0"' + (opts.hero ? '' : ' style="padding-left:46px"') + ' autocomplete="off">' +
+      '</div>' +
+      (opts.hint ? '<p class="field__hint">' + esc(opts.hint) + '</p>' : '') +
+      fieldErrorHtml(name, errors) +
+      '</div>'
+    );
+  }
+
+  function goalFormHtml(draft, errors) {
+    return (
+      errorSummaryHtml(errors) +
+      '<div class="field' + (errors.name ? ' field--invalid' : '') + '" id="f-name">' +
+      '<label class="field__label" for="name">Goal name</label>' +
+      '<input class="input" id="name" type="text" maxlength="40" value="' + esc(draft.name) + '" placeholder="e.g. Emergency fund" autocomplete="off">' +
+      fieldErrorHtml('name', errors) +
+      '</div>' +
+
+      amountField('target', 'Target amount', draft.target, errors, { hero: true }) +
+      amountField('saved', 'Saved so far', draft.saved, errors, { hint: 'Optional — you can add money to a goal at any time.' }) +
+
+      '<div class="field">' +
+      '<label class="field__label" for="deadline">Target date</label>' +
+      '<input class="input" id="deadline" type="date" value="' + esc(draft.deadline) + '">' +
+      '<p class="field__hint">Optional. Leave blank for an open-ended goal.</p>' +
+      '</div>' +
+
+      '<div class="field">' +
+      '<span class="field__label" id="goal-icon-label">Icon</span>' +
+      '<div class="chips" role="group" aria-labelledby="goal-icon-label">' +
+      GOAL_ICONS.map(function (name) {
+        return '<button type="button" class="chip chip--icon" data-action="goal-icon" data-icon="' + name + '" ' +
+          'aria-pressed="' + (draft.icon === name) + '" aria-label="' + name + ' icon">' + icon(name, 18) + '</button>';
+      }).join('') +
+      '</div></div>' +
+
+      '<div class="field">' +
+      '<span class="field__label" id="goal-color-label">Colour</span>' +
+      '<div class="chips" role="group" aria-labelledby="goal-color-label">' +
+      GOAL_COLORS.map(function (hex) {
+        return '<button type="button" class="chip chip--swatch" data-action="goal-color" data-color="' + hex + '" ' +
+          'aria-pressed="' + (draft.color === hex) + '" aria-label="Colour ' + hex + '">' +
+          '<span class="chip__dot" style="background:' + hex + '"></span></button>';
+      }).join('') +
+      '</div></div>'
+    );
+  }
+
+  function openGoalSheet(existing) {
+    var isEdit = !!existing;
+    var draft = existing
+      ? { name: existing.name, target: existing.target, saved: existing.saved, icon: existing.icon, color: existing.color, deadline: existing.deadline || '' }
+      : { name: '', target: '', saved: '', icon: 'target', color: GOAL_COLORS[0], deadline: '' };
+    var errors = {};
+
+    activeForm = {
+      /* Icon and colour chips only repaint their own pressed state in onClick,
+         so the pick is written straight onto the live draft and survives Save. */
+      setAppearance: function (kind, value) {
+        if (kind === 'icon') draft.icon = value;
+        else draft.color = value;
+      }
+    };
+
+    function paint() {
+      openSheet({
+        title: isEdit ? 'Edit goal' : 'New savings goal',
+        autofocus: '#name',
+        body: goalFormHtml(draft, errors),
+        footer:
+          (isEdit ? '<button type="button" class="btn btn--secondary" data-action="goal-delete" data-id="' + esc(existing.id) + '">' + icon('trash', 16) + 'Delete</button>' : '') +
+          '<button type="button" class="btn btn--primary" id="save-goal">' + esc(isEdit ? 'Save changes' : 'Create goal') + '</button>',
+        onMount: function (root) {
+          bindInput(root, '#name', function (v) { draft.name = v; });
+          bindInput(root, '#target', function (v) { draft.target = v; });
+          bindInput(root, '#saved', function (v) { draft.saved = v; });
+          bindInput(root, '#deadline', function (v) { draft.deadline = v; });
+          var save = root.querySelector('#save-goal');
+          if (save) save.addEventListener('click', submit);
+        }
+      });
+    }
+
+    function submit() {
+      errors = {};
+      var name = String(draft.name || '').trim();
+      if (!name) errors.name = 'Give the goal a name.';
+      var target = readAmount(draft.target);
+      if (!isFinite(target) || target <= 0) errors.target = 'Enter a target greater than zero.';
+      var saved = draft.saved === '' ? 0 : readAmount(draft.saved);
+      if (!isFinite(saved) || saved < 0) errors.saved = 'Saved amount cannot be negative.';
+      if (Object.keys(errors).length) {
+        paint();
+        var summary = sheet.querySelector('#error-summary');
+        if (summary) summary.focus();
+        toast({ message: 'Please fix the highlighted fields.' });
+        return;
+      }
+      var payload = {
+        name: name,
+        target: target,
+        saved: saved,
+        icon: draft.icon,
+        color: draft.color,
+        deadline: draft.deadline || null
+      };
+      if (isEdit) {
+        Store.updateGoal(existing.id, payload);
+        closeSheet();
+        render({ keepScroll: true });
+        toast({ message: 'Goal updated.' });
+      } else {
+        Store.addGoal(payload);
+        closeSheet();
+        render({ keepScroll: true });
+        toast({ message: 'Goal created.' });
+      }
+    }
+
+    paint();
+  }
+
+  function openContributeSheet(goal) {
+    var p = Store.goalProgress(goal);
+    var pct = p.ratio * 100;
+    openSheet({
+      title: 'Add to ' + goal.name,
+      autofocus: '#contribute-amount',
+      body:
+        '<div class="row row--between" style="align-items:baseline">' +
+        '<span class="text-sm muted">Saved so far</span>' +
+        '<span class="tnum" style="font-weight:700">' + esc(Store.money(goal.saved)) + ' / ' + esc(Store.money(goal.target)) + '</span>' +
+        '</div>' +
+        '<div class="progress" role="img" aria-label="' + esc(goal.name) + ': ' + pct.toFixed(0) + ' percent saved">' +
+        '<div class="progress__bar" style="width:' + pct.toFixed(1) + '%;background:' + goal.color + '"></div></div>' +
+        '<div class="field">' +
+        '<label class="field__label" for="contribute-amount">Amount to add</label>' +
+        '<div class="amount-wrap">' +
+        '<span class="amount-wrap__symbol tnum" aria-hidden="true">' + esc(Store.currency().symbol) + '</span>' +
+        '<input class="input input--amount tnum" id="contribute-amount" type="text" inputmode="decimal" value="" placeholder="0" autocomplete="off">' +
+        '</div>' +
+        '<div class="chips" style="margin-top:10px">' +
+        CONTRIBUTE_QUICK.map(function (q) {
+          return '<button type="button" class="chip" data-action="contribute-quick" data-amount="' + q + '">+ ' +
+            esc(Store.moneyCompact(q)) + '</button>';
+        }).join('') +
+        '</div>' +
+        '<p class="field__hint">Still needed to reach this goal: ' + esc(Store.money(p.remaining)) + '.</p>' +
+        '</div>',
+      footer:
+        '<button type="button" class="btn btn--secondary" data-action="sheet-dismiss">Cancel</button>' +
+        '<button type="button" class="btn btn--primary" id="save-contribute">Add money</button>',
+      onMount: function (root) {
+        var input = root.querySelector('#contribute-amount');
+        var save = root.querySelector('#save-contribute');
+        if (input) input.focus();
+        if (!save) return;
+        save.addEventListener('click', function () {
+          var n = readAmount(input.value);
+          if (!isFinite(n) || n <= 0) {
+            toast({ message: 'Enter an amount greater than zero.' });
+            input.setAttribute('aria-invalid', 'true');
+            input.focus();
+            return;
+          }
+          Store.contributeGoal(goal.id, n);
+          closeSheet();
+          render({ keepScroll: true });
+          toast({ message: 'Added ' + Store.money(n) + ' to ' + goal.name + '.' });
+        });
+      }
+    });
+  }
+
+  /* ------------------------------------------------------ recurring sheets */
+  function recurringFormHtml(draft, errors) {
+    var cats = Store.categories(draft.type);
+    return (
+      errorSummaryHtml(errors) +
+
+      '<div class="segmented" role="group" aria-label="Recurring type">' +
+      '<button type="button" class="segmented__opt" data-action="rec-form-type" data-type="expense" aria-pressed="' + (draft.type === 'expense') + '">Expense</button>' +
+      '<button type="button" class="segmented__opt" data-action="rec-form-type" data-type="income" aria-pressed="' + (draft.type === 'income') + '">Income</button>' +
+      '</div>' +
+
+      amountField('recAmount', 'Amount', draft.amount, errors, { hero: true }) +
+
+      '<div class="field' + (errors.categoryId ? ' field--invalid' : '') + '" id="f-categoryId">' +
+      '<span class="field__label" id="rec-cat-label">Category</span>' +
+      '<div class="cat-grid" role="group" aria-labelledby="rec-cat-label">' +
+      cats.map(function (c) {
+        return '<button type="button" class="cat-opt" data-action="pick-category" data-id="' + esc(c.id) + '" ' +
+          'aria-pressed="' + (draft.categoryId === c.id) + '">' +
+          '<span class="cat-opt__icon" style="background:' + c.color + '22;color:' + c.color + '" aria-hidden="true">' + icon(c.icon, 19) + '</span>' +
+          '<span class="cat-opt__name">' + esc(c.name) + '</span>' +
+          '</button>';
+      }).join('') +
+      '</div>' +
+      '<input type="hidden" id="cat-value" value="' + esc(draft.categoryId || '') + '">' +
+      fieldErrorHtml('categoryId', errors) +
+      '</div>' +
+
+      '<div class="field">' +
+      '<span class="field__label" id="rec-freq-label">Repeats</span>' +
+      '<div class="segmented" role="group" aria-labelledby="rec-freq-label">' +
+      '<button type="button" class="segmented__opt" data-action="rec-frequency" data-frequency="monthly" aria-pressed="' + (draft.frequency === 'monthly') + '">Monthly</button>' +
+      '<button type="button" class="segmented__opt" data-action="rec-frequency" data-frequency="weekly" aria-pressed="' + (draft.frequency === 'weekly') + '">Weekly</button>' +
+      '</div></div>' +
+
+      '<div class="field' + (errors.nextDate ? ' field--invalid' : '') + '" id="f-nextDate">' +
+      '<label class="field__label" for="nextDate">Next on</label>' +
+      '<input class="input" id="nextDate" type="date" value="' + esc(draft.nextDate) + '">' +
+      '<p class="field__hint">Every date up to today is posted as a transaction straight away.</p>' +
+      fieldErrorHtml('nextDate', errors) +
+      '</div>' +
+
+      '<div class="field">' +
+      '<label class="field__label" for="rec-note">Note</label>' +
+      '<input class="input" id="rec-note" type="text" maxlength="60" value="' + esc(draft.note || '') + '" placeholder="e.g. Broadband bill" autocomplete="off">' +
+      '</div>' +
+
+      '<div class="field">' +
+      '<label class="field__label" for="rec-method">Paid with</label>' +
+      '<select class="select" id="rec-method">' +
+      Store.PAYMENT_METHODS.map(function (m) {
+        return '<option value="' + m.id + '"' + (draft.method === m.id ? ' selected' : '') + '>' + esc(m.label) + '</option>';
+      }).join('') +
+      '</select>' +
+      '</div>'
+    );
+  }
+
+  function openRecurringSheet(existing) {
+    var isEdit = !!existing;
+    var draft = existing
+      ? {
+          type: existing.type, amount: existing.amount, categoryId: existing.categoryId,
+          note: existing.note, method: existing.method || 'upi',
+          frequency: existing.frequency === 'weekly' ? 'weekly' : 'monthly', nextDate: existing.nextDate
+        }
+      : { type: 'expense', amount: '', categoryId: '', note: '', method: 'upi', frequency: 'monthly', nextDate: Store.today() };
+    var errors = {};
+
+    activeForm = {
+      /* Switching Expense <-> Income rebuilds the form from the live draft, so
+         the typed amount, note and date survive, and edit mode holds. */
+      setType: function (type) {
+        if (draft.type === type) return;
+        draft.type = type;
+        var stillValid = Store.categories(type).some(function (c) { return c.id === draft.categoryId; });
+        if (!stillValid) draft.categoryId = '';
+        delete errors.categoryId;
+        paint();
+      },
+      setCategory: function (id) {
+        draft.categoryId = id;
+        delete errors.categoryId;
+      },
+      setFrequency: function (frequency) {
+        draft.frequency = frequency;
+      }
+    };
+
+    function paint() {
+      openSheet({
+        title: isEdit ? 'Edit recurring rule' : 'New recurring rule',
+        autofocus: '#recAmount',
+        body: recurringFormHtml(draft, errors),
+        footer:
+          (isEdit ? '<button type="button" class="btn btn--secondary" data-action="rec-delete" data-id="' + esc(existing.id) + '">' + icon('trash', 16) + 'Delete</button>' : '') +
+          '<button type="button" class="btn btn--primary" id="save-rec">' + esc(isEdit ? 'Save changes' : 'Create rule') + '</button>',
+        onMount: function (root) {
+          bindInput(root, '#recAmount', function (v) { draft.amount = v; });
+          bindInput(root, '#rec-note', function (v) { draft.note = v; });
+          bindInput(root, '#nextDate', function (v) { draft.nextDate = v; });
+          bindInput(root, '#rec-method', function (v) { draft.method = v; });
+          var save = root.querySelector('#save-rec');
+          if (save) save.addEventListener('click', submit);
+        }
+      });
+    }
+
+    function submit() {
+      errors = {};
+      var amount = readAmount(draft.amount);
+      if (!isFinite(amount) || amount <= 0) errors.recAmount = 'Enter an amount greater than zero.';
+      if (!draft.categoryId) errors.categoryId = 'Choose a category.';
+      if (!draft.nextDate) errors.nextDate = 'Choose the next date.';
+      if (Object.keys(errors).length) {
+        paint();
+        var summary = sheet.querySelector('#error-summary');
+        if (summary) summary.focus();
+        toast({ message: 'Please fix the highlighted fields.' });
+        return;
+      }
+      var payload = {
+        type: draft.type,
+        amount: amount,
+        categoryId: draft.categoryId,
+        note: String(draft.note || '').trim(),
+        method: draft.method,
+        frequency: draft.frequency,
+        nextDate: draft.nextDate
+      };
+      if (isEdit) Store.updateRecurring(existing.id, payload);
+      else Store.addRecurring(payload);
+      var posted = Store.runRecurring();
+      closeSheet();
+      render({ keepScroll: true });
+      toast({
+        message: (isEdit ? 'Rule updated.' : 'Rule saved.') +
+          (posted ? ' ' + posted + ' transaction' + (posted === 1 ? '' : 's') + ' posted.' : '')
+      });
+    }
+
+    paint();
+  }
+
+  /* ---------------------------------------------------------------- theme */
   function applyTheme() {
     var theme = Store.getState().settings.theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', theme);
@@ -1196,6 +1758,88 @@
     if (action === 'month-next') { ui.month = Store.shiftMonth(ui.month, 1); render(); return; }
     if (action === 'go-transactions') { ui.tab = 'transactions'; render(); return; }
     if (action === 'go-budgets') { ui.tab = 'budgets'; render(); return; }
+    if (action === 'go-plan') { ui.tab = 'plan'; render(); return; }
+
+    if (action === 'search-scope') {
+      /* FR-14: flip the Activity search between the visible month and all time. */
+      ui.allMonths = !ui.allMonths;
+      render({ keepScroll: true });
+      toast({ message: ui.allMonths ? 'Searching all months.' : 'Searching ' + Store.monthLabel(ui.month) + '.' });
+      return;
+    }
+
+    if (action === 'goal-add') { openGoalSheet(null); return; }
+    if (action === 'goal-edit') {
+      var goalId = trigger.dataset.id;
+      var goal = Store.goals().filter(function (g) { return g.id === goalId; })[0];
+      if (goal) openGoalSheet(goal);
+      return;
+    }
+    if (action === 'goal-contribute') {
+      var contributeId = trigger.dataset.id;
+      var target = Store.goals().filter(function (g) { return g.id === contributeId; })[0];
+      if (target) openContributeSheet(target);
+      return;
+    }
+    if (action === 'goal-delete') {
+      var removeId = trigger.dataset.id;
+      var doomed = Store.goals().filter(function (g) { return g.id === removeId; })[0];
+      if (!doomed) return;
+      confirmDialog({
+        title: 'Delete this goal?',
+        message: doomed.name + ' — ' + Store.money(doomed.saved) + ' set aside of ' + Store.money(doomed.target),
+        detail: 'Transactions already recorded are not affected.',
+        confirmLabel: 'Delete goal',
+        danger: true,
+        onConfirm: function () {
+          Store.removeGoal(removeId);
+          render({ keepScroll: true });
+          toast({ message: 'Goal deleted.' });
+        }
+      });
+      return;
+    }
+
+    if (action === 'rec-add') { openRecurringSheet(null); return; }
+    if (action === 'rec-edit') {
+      var recId = trigger.dataset.id;
+      var rule = Store.recurring().filter(function (r) { return r.id === recId; })[0];
+      if (rule) openRecurringSheet(rule);
+      return;
+    }
+    if (action === 'rec-toggle') {
+      var toggleId = trigger.dataset.id;
+      var current = Store.recurring().filter(function (r) { return r.id === toggleId; })[0];
+      if (!current) return;
+      Store.updateRecurring(toggleId, { active: !current.active });
+      render({ keepScroll: true });
+      toast({ message: current.active ? 'Rule paused.' : 'Rule resumed.' });
+      return;
+    }
+    if (action === 'rec-delete') {
+      var deleteRecId = trigger.dataset.id;
+      var gone = Store.recurring().filter(function (r) { return r.id === deleteRecId; })[0];
+      if (!gone) return;
+      confirmDialog({
+        title: 'Delete this recurring rule?',
+        message: Store.category(gone.categoryId).name + ' — ' + Store.money(gone.amount) + (gone.frequency === 'weekly' ? ' weekly' : ' monthly'),
+        detail: 'Transactions already posted are kept.',
+        confirmLabel: 'Delete rule',
+        danger: true,
+        onConfirm: function () {
+          Store.removeRecurring(deleteRecId);
+          render({ keepScroll: true });
+          toast({ message: 'Recurring rule deleted.' });
+        }
+      });
+      return;
+    }
+    if (action === 'rec-post-due') {
+      var posted = Store.runRecurring();
+      render({ keepScroll: true });
+      toast({ message: posted ? posted + ' transaction' + (posted === 1 ? '' : 's') + ' posted.' : 'Nothing was due.' });
+      return;
+    }
 
     if (action === 'theme') {
       Store.updateSettings({ theme: trigger.dataset.theme });
@@ -1221,16 +1865,25 @@
 
     if (action === 'tx-type') { ui.type = trigger.dataset.type; render({ keepScroll: true }); return; }
 
-    if (action === 'tx-form-type') {
+    if (action === 'tx-form-type' || action === 'rec-form-type') {
       /* The live draft is held by the open form, so switching type rebuilds the
          form in place and keeps everything already typed — including edit mode. */
-      if (activeTxForm) activeTxForm.setType(trigger.dataset.type);
+      if (activeForm) activeForm.setType(trigger.dataset.type);
+      return;
+    }
+
+    if (action === 'rec-frequency') {
+      if (activeForm && activeForm.setFrequency) activeForm.setFrequency(trigger.dataset.frequency);
+      var freqButtons = sheet.querySelectorAll('[data-action="rec-frequency"]');
+      Array.prototype.forEach.call(freqButtons, function (opt) {
+        opt.setAttribute('aria-pressed', String(opt.dataset.frequency === trigger.dataset.frequency));
+      });
       return;
     }
 
     if (action === 'pick-category') {
       var picked = trigger.dataset.id;
-      if (activeTxForm) activeTxForm.setCategory(picked);
+      if (activeForm) activeForm.setCategory(picked);
       var hidden = sheet.querySelector('#cat-value');
       if (hidden) hidden.value = picked;
       var options = sheet.querySelectorAll('.cat-opt');
@@ -1242,6 +1895,25 @@
         host.classList.remove('field--invalid');
         var err = host.querySelector('.field__error');
         if (err) err.parentNode.removeChild(err);
+      }
+      return;
+    }
+
+    if (action === 'goal-icon' || action === 'goal-color') {
+      if (activeForm) activeForm.setAppearance(action === 'goal-icon' ? 'icon' : 'color', trigger.dataset.icon || trigger.dataset.color);
+      var swatches = sheet.querySelectorAll('[data-action="' + action + '"]');
+      Array.prototype.forEach.call(swatches, function (opt) {
+        opt.setAttribute('aria-pressed', String(opt === trigger));
+      });
+      return;
+    }
+
+    if (action === 'contribute-quick') {
+      var quick = sheet.querySelector('#contribute-amount');
+      if (quick) {
+        var sum = readAmount(quick.value) || 0;
+        quick.value = String(Store.round2(sum + Number(trigger.dataset.amount)));
+        quick.focus();
       }
       return;
     }
@@ -1304,6 +1976,30 @@
       return;
     }
 
+    if (action === 'export-csv') {
+      /* The CSV is spreadsheet-ready: amounts are plain decimals, never
+         formatted with the currency symbol, so Excel and Sheets parse them. */
+      var csvBlob = new Blob([Store.exportCsv()], { type: 'text/csv;charset=utf-8' });
+      var csvUrl = URL.createObjectURL(csvBlob);
+      var csvLink = document.createElement('a');
+      csvLink.href = csvUrl;
+      csvLink.download = 'spendly-transactions-' + Store.today() + '.csv';
+      document.body.appendChild(csvLink);
+      csvLink.click();
+      document.body.removeChild(csvLink);
+      setTimeout(function () { URL.revokeObjectURL(csvUrl); }, 1000);
+      toast({ message: 'CSV exported.' });
+      return;
+    }
+
+    if (action === 'db-flush') {
+      var pending = Store.flush();
+      var done = function () { toast({ message: 'Saved to ' + Store.mode() + '.' }); };
+      if (pending && typeof pending.then === 'function') pending.then(done, done);
+      else done();
+      return;
+    }
+
     if (action === 'import') {
       var fileInput = $('#import-file');
       if (fileInput) fileInput.click();
@@ -1351,6 +2047,9 @@
 
   /* ------------------------------------------------------------------ init */
   function init() {
+    /* Synchronous first paint from the localStorage mirror, then adopt the
+       IndexedDB snapshot when it has data (DR-02). Repainting only on a real
+       change keeps the first paint cheap and flash-free. */
     Store.load();
     applyTheme();
     ui.month = defaultMonth();
@@ -1362,6 +2061,13 @@
     $('#fab').addEventListener('click', function () { openTxSheet(null); });
 
     render();
+
+    Store.hydrate(function (changed) {
+      if (!changed) return;
+      applyTheme();
+      ui.month = defaultMonth();
+      render({ keepScroll: true });
+    });
   }
 
   if (document.readyState === 'loading') {
