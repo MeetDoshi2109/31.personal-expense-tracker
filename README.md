@@ -7,6 +7,8 @@ savings goals and auto-posted recurring bills.
 There is **no account, no server and no build step** — the whole app is static HTML, CSS and
 vanilla JavaScript, and no data ever leaves the device.
 
+![Spendly hero — rupee monthly summary, budget progress, category donut and six-month trend](docs/images/readme-hero.svg)
+
 ![Spendly navigation map](docs/images/prd-02-navigation-map.png)
 
 ---
@@ -97,7 +99,7 @@ No package manager, bundler or transpiler is required to run the app.
     ├── PRD.md                     # Product Requirements Document with all diagrams
     ├── Spendly-Requirements-SRS.pdf
     ├── Spendly-PRD.pdf
-    └── images/                    # 26 PRD diagrams + 1 SRS diagram, rendered PNGs
+    └── images/                    # 26 PRD + 1 SRS diagrams (PNG) and 3 README banners (SVG)
 ```
 
 **Script load order matters.** `index.html` loads them `defer` in this order:
@@ -134,6 +136,8 @@ with *Skip* or *Start tracking*; you can replay it any time from **Settings → 
 
 Six tabs, one screen each, with modal sheets for every mutation.
 
+![Spendly's six tabs cycling into view](docs/images/readme-tabs.svg)
+
 | Tab | What it shows |
 | --- | --- |
 | **Home** | Month stepper, budget alert banner, hero (spent / income / net / delta), monthly-budget card, four stat tiles, 30-day trend line, category donut, goal strip, five recent rows |
@@ -148,6 +152,8 @@ Six tabs, one screen each, with modal sheets for every mutation.
 ## Data and storage
 
 Spendly keeps **one copy of the truth and one fast mirror**:
+
+![Spendly dual-persistence — localStorage writes instantly, IndexedDB writes debounced](docs/images/readme-persistence.svg)
 
 | Layer | Detail |
 | --- | --- |
