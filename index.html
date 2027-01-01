@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Spendly — Personal Expense Tracker</title>
+    <meta
+      name="description"
+      content="Spendly is a mobile expense tracker with a monthly budget dashboard, category budgets, spending charts and a searchable transaction history."
+    />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="color-scheme" content="dark light" />
+
+    <!-- Typography override (see design-system/spendly/pages/app-shell.md) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap"
+    />
+
+    <link rel="stylesheet" href="assets/css/theme.css" />
+
+    <!-- Apply the saved theme before first paint so the shell never flashes. -->
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('spendly.data.v1');
+          if (!raw) return;
+          var saved = JSON.parse(raw);
+          var theme = saved && saved.settings && saved.settings.theme;
+          if (theme === 'light' || theme === 'dark') {
+            document.documentElement.setAttribute('data-theme', theme);
+          }
+        } catch (err) {
+          /* First run or blocked storage: the dark default is already set. */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#screen">Skip to main content</a>
+
+    <!-- Aurora backdrop: gives the frosted-glass surfaces something to blur. -->
+    <div class="aurora" aria-hidden="true">
+      <span class="a1"></span>
+      <span class="a2"></span>
+      <span class="a3"></span>
+    </div>
+
+    <div class="app">
+      <header class="app-bar" id="appbar"></header>
+
+      <main class="screen" id="screen" tabindex="-1"></main>
+
+      <nav class="tab-bar" id="tabbar" aria-label="Primary"></nav>
+    </div>
+
+    <button type="button" class="fab" id="fab">
+      <svg
+        viewBox="0 0 24 24"
+        width="20"
+        height="20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </svg>
+      Add expense
+    </button>
+
+    <div class="toasts" id="toasts"></div>
+    <div id="sheet-root"></div>
+
+    <noscript>
+      <div class="card" style="max-width: 480px; margin: 24px auto">
+        <p class="section__title">JavaScript is required</p>
+        <p class="text-sm muted">
+          Spendly stores and charts your expenses in the browser, so it needs
+          JavaScript enabled to run.
+        </p>
+      </div>
+    </noscript>
+
+    <script src="assets/js/store.js" defer></script>
+    <script src="assets/js/charts.js" defer></script>
+    <script src="assets/js/icons.js" defer></script>
+    <script src="assets/js/app.js" defer></script>
+  </body>
+</html>

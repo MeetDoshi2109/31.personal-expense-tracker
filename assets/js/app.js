@@ -1,0 +1,1372 @@
+/* ==========================================================================
+   Spendly — application shell, screens and interactions
+   Design system: design-system/spendly/MASTER.md (+ pages/app-shell.md)
+   ========================================================================== */
+(function () {
+  'use strict';
+
+  var esc = Charts.esc;
+  var icon = Icons.icon;
+
+  /* ------------------------------------------------------------------ tabs */
+  var TABS = [
+    { id: 'home', label: 'Home', icon: 'home', title: 'Overview' },
+    { id: 'transactions', label: 'Activity', icon: 'receipt', title: 'Transactions' },
+    { id: 'budgets', label: 'Budgets', icon: 'target', title: 'Budgets' },
+    { id: 'reports', label: 'Reports', icon: 'pie', title: 'Reports' },
+    { id: 'settings', label: 'Settings', icon: 'settings', title: 'Settings' }
+  ];
+
+  var SORT_OPTIONS = [
+    { id: 'date-desc', label: 'Newest first' },
+    { id: 'date-asc', label: 'Oldest first' },
+    { id: 'amount-desc', label: 'Highest amount' },
+    { id: 'amount-asc', label: 'Lowest amount' }
+  ];
+
+  var ui = {
+    tab: 'home',
+    month: Store.currentMonthKey(),
+    q: '',
+    type: 'all',
+    category: 'all',
+    sort: 'date-desc'
+  };
+
+  var sheet = null;
+  var lastFocused = null;
+  /* Handle on the currently mounted transaction form, so delegated clicks in
+     the sheet can update its live draft without re-reading or losing it. */
+  var activeTxForm = null;
+
+  /* --------------------------------------------------------------- helpers */
+  function $(sel, root) {
+    return (root || document).querySelector(sel);
+  }
+
+  function monthStepper() {
+    var label = Store.monthLabel(ui.month);
+    var isCurrent = ui.month === Store.currentMonthKey();
+    return (
+      '<div class="row row--between card" style="padding:6px 8px">' +
+      '<button type="button" class="icon-btn" data-action="month-prev" aria-label="Previous month">' +
+      icon('chevronLeft', 20) + '</button>' +
+      '<div style="text-align:center;min-width:0">' +
+      '<div class="section__title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(label) + '</div>' +
+      '<div class="text-xs muted">' + (isCurrent ? 'This month' : 'Tap arrows to change') + '</div>' +
+      '</div>' +
+      '<button type="button" class="icon-btn" data-action="month-next" aria-label="Next month">' +
+      icon('chevronRight', 20) + '</button>' +
+      '</div>'
+    );
+  }
+
+  /* Spending up is bad; income up is good. The arrow glyph and sign in the
+     text carry the meaning so colour is never the only signal. */
+  function deltaPill(current, previous, goodWhen) {
+    if (!previous || previous <= 0) {
+      return '<span class="delta delta--flat">No prior month</span>';
+    }
+    var change = ((current - previous) / previous) * 100;
+    var up = change > 0.5;
+    var down = change < -0.5;
+    var cls = !up && !down ? 'delta--flat' : up ? 'delta--up' : 'delta--down';
+    var glyph = !up && !down ? '' : up ? icon('arrowUpRight', 13) : icon('arrowDownRight', 13);
+    var meaning = '';
+    if (goodWhen === 'down') meaning = down ? ' · good' : up ? ' · watch it' : '';
+    if (goodWhen === 'up') meaning = up ? ' · good' : down ? ' · down' : '';
+    var sign = change > 0 ? '+' : '';
+    return (
+      '<span class="delta ' + cls + '">' + glyph + sign + change.toFixed(1) + '%' + esc(meaning) + '</span>'
+    );
+  }
+
+  function badgeFor(state) {
+    if (state === 'over') return '<span class="delta delta--up">' + icon('alert', 13) + 'Over budget</span>';
+    if (state === 'warning') return '<span class="delta delta--flat" style="color:var(--color-warning)">' + icon('info', 13) + 'Near limit</span>';
+    return '<span class="delta delta--down">' + icon('check', 13) + 'On track</span>';
+  }
+
+  function methodLabel(id) {
+    for (var i = 0; i < Store.PAYMENT_METHODS.length; i++) {
+      if (Store.PAYMENT_METHODS[i].id === id) return Store.PAYMENT_METHODS[i].label;
+    }
+    return 'Card';
+  }
+
+  function methodIcon(id) {
+    if (id === 'cash') return 'cash';
+    if (id === 'transfer') return 'transfer';
+    if (id === 'wallet') return 'phone';
+    return 'card';
+  }
+
+  /* Lets cards animate in one after another without overwhelming the eye. */
+  function stagger(container) {
+    if (!container) return;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) return;
+    Array.prototype.slice.call(container.children).forEach(function (child, i) {
+      child.style.animationDelay = Math.min(i * 45, 260) + 'ms';
+    });
+  }
+
+  function countUp(node, value) {
+    if (!node) return;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) {
+      node.textContent = Store.money(value);
+      return;
+    }
+    var start = performance.now();
+    var duration = 620;
+    function frame(now) {
+      var p = Math.min(1, (now - start) / duration);
+      var eased = 1 - Math.pow(1 - p, 3);
+      node.textContent = Store.money(value * eased);
+      if (p < 1) requestAnimationFrame(frame);
+      else node.textContent = Store.money(value);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function emptyState(title, text, actionLabel, action) {
+    return (
+      '<div class="card"><div class="empty">' +
+      '<div class="empty__icon">' + icon('inbox', 24) + '</div>' +
+      '<p class="empty__title">' + esc(title) + '</p>' +
+      '<p class="empty__text">' + esc(text) + '</p>' +
+      (actionLabel ? '<button type="button" class="btn btn--secondary" data-action="' + action + '">' + esc(actionLabel) + '</button>' : '') +
+      '</div></div>'
+    );
+  }
+
+  /* --------------------------------------------------------------- pieces */
+  function txRow(t) {
+    var c = Store.category(t.categoryId);
+    var isIncome = t.type === 'income';
+    return (
+      '<button type="button" class="tx" data-action="tx-open" data-id="' + esc(t.id) + '" ' +
+      'aria-label="' + esc((isIncome ? 'Income' : 'Expense') + ' ' + Store.money(t.amount) + ' for ' + (t.note || c.name) + ' on ' + Store.fullDayLabel(t.date) + '. Open to edit.') + '">' +
+      '<span class="tx__icon" style="background:' + c.color + '22;color:' + c.color + '" aria-hidden="true">' +
+      icon(c.icon, 20) + '</span>' +
+      '<span class="tx__body">' +
+      '<span class="tx__title">' + esc(t.note || c.name) + '</span>' +
+      '<span class="tx__meta">' + esc(c.name) + ' · ' + esc(methodLabel(t.method)) + '</span>' +
+      '</span>' +
+      '<span class="tx__amount tnum' + (isIncome ? ' tx__amount--in' : '') + '">' +
+      (isIncome ? '+' : '−') + esc(Store.money(t.amount)) +
+      '</span>' +
+      '</button>'
+    );
+  }
+
+  function groupByDay(list) {
+    var groups = [];
+    var index = {};
+    list.forEach(function (t) {
+      if (!index[t.date]) {
+        index[t.date] = { date: t.date, items: [] };
+        groups.push(index[t.date]);
+      }
+      index[t.date].items.push(t);
+    });
+    return groups;
+  }
+
+  function txListBlock(list) {
+    if (!list.length) {
+      return emptyState(
+        'Nothing here yet',
+        'No transactions match the current filters for this month.',
+        'Clear filters',
+        'clear-filters'
+      );
+    }
+    return groupByDay(list)
+      .map(function (group) {
+        var dayExpense = 0;
+        var dayIncome = 0;
+        group.items.forEach(function (t) {
+          if (t.type === 'income') dayIncome += t.amount;
+          else dayExpense += t.amount;
+        });
+        var meta = [];
+        if (dayExpense > 0) meta.push('−' + Store.money(dayExpense));
+        if (dayIncome > 0) meta.push('+' + Store.money(dayIncome));
+        return (
+          '<section class="card card--flush">' +
+          '<header class="day-head"><span>' + esc(Store.dayLabel(group.date)) + '</span>' +
+          '<span class="tnum">' + esc(meta.join('  ')) + '</span></header>' +
+          '<div class="list">' + group.items.map(txRow).join('') + '</div>' +
+          '</section>'
+        );
+      })
+      .join('');
+  }
+
+  /* ------------------------------------------------------------ screen: home */
+  function renderHome() {
+    var key = ui.month;
+    var totals = Store.monthTotals(key);
+    var prev = Store.monthTotals(Store.shiftMonth(key, -1));
+    var trend = Store.dailyTrend(key, 'expense');
+    var cats = Store.categoryTotals(key, 'expense');
+    var budgets = Store.budgetStatus(key);
+    var overall = Store.getState().settings.monthlyBudget;
+    var spentPct = overall > 0 ? Math.min(100, (totals.expense / overall) * 100) : 0;
+    var overBudget = overall > 0 && totals.expense > overall;
+    var barCls = overBudget ? 'progress__bar--over' : spentPct >= 80 ? 'progress__bar--warning' : '';
+    var avgPerDay = trend.daysElapsed > 0 ? trend.total / trend.daysElapsed : 0;
+    var daysLeft = Math.max(0, Store.daysInMonth(key) - trend.daysElapsed);
+    var recent = Store.monthTransactions(key).slice(0, 5);
+    var topCat = cats.rows[0];
+
+    var alertBanner = '';
+    if (overBudget) {
+      alertBanner =
+        '<div class="card" style="border-color:var(--color-negative);background:color-mix(in srgb, var(--color-negative) 12%, transparent)">' +
+        '<div class="row" style="align-items:flex-start">' +
+        '<span style="color:var(--color-negative)" aria-hidden="true">' + icon('alert', 20) + '</span>' +
+        '<div class="grow"><p style="font-weight:600;font-size:14px">Monthly budget exceeded</p>' +
+        '<p class="text-xs muted">You are ' + esc(Store.money(totals.expense - overall)) + ' over your ' +
+        esc(Store.money(overall)) + ' budget. Adjust budgets or trim spending.</p></div>' +
+        '<button type="button" class="btn btn--secondary btn--sm" data-action="go-budgets">Review</button>' +
+        '</div></div>';
+    } else if (spentPct >= 80) {
+      alertBanner =
+        '<div class="card" style="border-color:var(--color-warning)">' +
+        '<div class="row" style="align-items:flex-start">' +
+        '<span style="color:var(--color-warning)" aria-hidden="true">' + icon('info', 20) + '</span>' +
+        '<div class="grow"><p style="font-weight:600;font-size:14px">Approaching your budget</p>' +
+        '<p class="text-xs muted">' + spentPct.toFixed(0) + '% of the monthly budget is used with ' +
+        daysLeft + ' day' + (daysLeft === 1 ? '' : 's') + ' left.</p></div>' +
+        '</div></div>';
+    }
+
+    return (
+      monthStepper() +
+      alertBanner +
+      '<section class="hero">' +
+      '<p class="hero__label">Spent in ' + esc(Store.monthLabel(key)) + '</p>' +
+      '<p class="hero__value tnum" id="hero-value">' + esc(Store.money(totals.expense)) + '</p>' +
+      '<div style="position:relative;margin-top:8px">' + deltaPill(totals.expense, prev.expense, 'down') + '</div>' +
+      '<dl class="hero__row">' +
+      '<div class="hero__stat"><dt>Income</dt><dd class="tnum">' + esc(Store.money(totals.income)) + '</dd></div>' +
+      '<div class="hero__stat"><dt>Net saved</dt><dd class="tnum">' + esc(Store.money(totals.net, { signed: true })) + '</dd></div>' +
+      '<div class="hero__stat"><dt>Transactions</dt><dd class="tnum">' + totals.count + '</dd></div>' +
+      '</dl>' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<div class="row row--between" style="align-items:baseline">' +
+      '<span class="section__title">Monthly budget</span>' +
+      '<button type="button" class="section__action" data-action="edit-overall-budget">Edit</button>' +
+      '</div>' +
+      '<div class="row row--between" style="margin:10px 0 8px;align-items:baseline">' +
+      '<span class="tnum" style="font-size:20px;font-weight:700">' + esc(Store.money(totals.expense)) + '</span>' +
+      '<span class="text-xs muted tnum">of ' + esc(Store.money(overall)) + '</span>' +
+      '</div>' +
+      '<div class="progress" role="img" aria-label="Budget used: ' + spentPct.toFixed(0) + ' percent">' +
+      '<div class="progress__bar ' + barCls + '" style="width:' + spentPct.toFixed(1) + '%"></div>' +
+      '</div>' +
+      '<p class="text-xs muted" style="margin-top:8px">' +
+      (overBudget
+        ? 'Over by <strong class="tnum neg">' + esc(Store.money(totals.expense - overall)) + '</strong>'
+        : '<strong class="tnum">' + esc(Store.money(overall - totals.expense)) + '</strong> left · ' +
+          spentPct.toFixed(0) + '% used') +
+      '</p>' +
+      '</section>' +
+
+      '<section class="stat-grid">' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('coins', 15) + '</span>Daily average</div>' +
+      '<p class="stat__value tnum">' + esc(Store.money(avgPerDay)) + '</p>' +
+      '<p class="text-xs muted">' + trend.daysElapsed + ' day' + (trend.daysElapsed === 1 ? '' : 's') + ' elapsed</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('calendar', 15) + '</span>Days left</div>' +
+      '<p class="stat__value tnum">' + daysLeft + '</p>' +
+      '<p class="text-xs muted">in ' + esc(Store.monthLabel(key, 'short')) + '</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('trendUp', 15) + '</span>Top category</div>' +
+      '<p class="stat__value" style="font-size:16px">' + esc(topCat ? topCat.category.name : '—') + '</p>' +
+      '<p class="text-xs muted tnum">' + (topCat ? esc(Store.money(topCat.total)) + ' · ' + (topCat.share * 100).toFixed(0) + '%' : 'No data yet') + '</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('target', 15) + '</span>Budgets on track</div>' +
+      '<p class="stat__value tnum">' + budgets.rows.filter(function (r) { return r.state === 'ok'; }).length + '/' + budgets.rows.length + '</p>' +
+      '<p class="text-xs muted">categories</p></article>' +
+      '</section>' +
+
+      Charts.trendChart({
+        points: trend.points,
+        money: Store.money,
+        daysElapsed: trend.daysElapsed,
+        label: 'Daily spending trend'
+      }) +
+
+      Charts.donutChart({
+        rows: cats.rows,
+        total: cats.total,
+        money: Store.money,
+        label: 'Where it went'
+      }) +
+
+      '<section class="section">' +
+      '<div class="section__head"><h2 class="section__title">Recent activity</h2>' +
+      '<button type="button" class="section__action" data-action="go-transactions">See all</button></div>' +
+      (recent.length
+        ? '<div class="card card--flush"><div class="list">' + recent.map(txRow).join('') + '</div></div>'
+        : '<div class="card"><div class="empty"><div class="empty__icon">' + icon('inbox', 24) + '</div>' +
+          '<p class="empty__title">No transactions this month</p>' +
+          '<p class="empty__text">Add your first expense to start tracking where the money goes.</p>' +
+          '<button type="button" class="btn btn--primary" data-action="add-tx">Add an expense</button></div></div>') +
+      '</section>'
+    );
+  }
+
+  /* -------------------------------------------------- screen: transactions */
+  function renderTransactions() {
+    var key = ui.month;
+    var list = Store.search(key, ui.q);
+    if (ui.type !== 'all') list = list.filter(function (t) { return t.type === ui.type; });
+    if (ui.category !== 'all') list = list.filter(function (t) { return t.categoryId === ui.category; });
+
+    list = list.slice().sort(function (a, b) {
+      if (ui.sort === 'amount-desc') return b.amount - a.amount;
+      if (ui.sort === 'amount-asc') return a.amount - b.amount;
+      if (ui.sort === 'date-asc') return a.date < b.date ? -1 : 1;
+      if (a.date === b.date) return a.id < b.id ? 1 : -1;
+      return a.date < b.date ? 1 : -1;
+    });
+
+    var totals = Store.monthTotals(key);
+    var catOptions = [{ id: 'all', name: 'All categories' }].concat(Store.categories());
+    var sortLabel = 'Newest first';
+    SORT_OPTIONS.forEach(function (o) { if (o.id === ui.sort) sortLabel = o.label; });
+
+    return (
+      monthStepper() +
+
+      '<div class="field">' +
+      '<label class="sr-only" for="tx-search">Search transactions</label>' +
+      '<div style="position:relative">' +
+      '<span style="position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--color-muted-foreground);pointer-events:none" aria-hidden="true">' + icon('search', 18) + '</span>' +
+      '<input class="input" id="tx-search" type="search" data-field="q" value="' + esc(ui.q) + '" ' +
+      'placeholder="Search notes, categories or amounts" style="padding-left:44px" autocomplete="off">' +
+      '</div></div>' +
+
+      '<div class="row wrap" style="gap:8px">' +
+      '<div class="segmented" role="group" aria-label="Filter by type" style="flex:1;min-width:200px">' +
+      ['all', 'expense', 'income'].map(function (t) {
+        return '<button type="button" class="segmented__opt" data-action="tx-type" data-type="' + t + '" ' +
+          'aria-pressed="' + (ui.type === t) + '">' + (t === 'all' ? 'All' : t === 'expense' ? 'Expenses' : 'Income') + '</button>';
+      }).join('') +
+      '</div>' +
+      '</div>' +
+
+      '<div class="row wrap" style="gap:8px;align-items:flex-end">' +
+      '<div class="field grow" style="min-width:150px">' +
+      '<label class="field__label" for="tx-cat">Category</label>' +
+      '<select class="select" id="tx-cat" data-field="category">' +
+      catOptions.map(function (c) {
+        return '<option value="' + esc(c.id) + '"' + (ui.category === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>';
+      }).join('') +
+      '</select></div>' +
+      '<div class="field grow" style="min-width:150px">' +
+      '<label class="field__label" for="tx-sort">Sort by</label>' +
+      '<select class="select" id="tx-sort" data-field="sort">' +
+      SORT_OPTIONS.map(function (o) {
+        return '<option value="' + esc(o.id) + '"' + (ui.sort === o.id ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+      }).join('') +
+      '</select></div>' +
+      '</div>' +
+
+      '<div class="row row--between">' +
+      '<p class="text-sm muted"><strong class="tnum">' + list.length + '</strong> of <strong class="tnum">' +
+      totals.count + '</strong> transactions</p>' +
+      '<p class="text-sm tnum">Total <strong>' + esc(Store.money(totals.expense)) + '</strong></p>' +
+      '</div>' +
+
+      '<p class="sr-only" role="status" aria-live="polite">' + list.length + ' transactions shown. Sorted by ' + esc(sortLabel) + '.</p>' +
+
+      txListBlock(list)
+    );
+  }
+
+  /* ------------------------------------------------------- screen: budgets */
+  function renderBudgets() {
+    var key = ui.month;
+    var status = Store.budgetStatus(key);
+    var overall = Store.getState().settings.monthlyBudget;
+    var totals = Store.monthTotals(key);
+    var overallPct = overall > 0 ? Math.min(100, (totals.expense / overall) * 100) : 0;
+    var unbudgeted = Store.categories('expense').filter(function (c) {
+      return !Store.budgets()[c.id];
+    });
+
+    return (
+      monthStepper() +
+
+      '<section class="card">' +
+      '<div class="row row--between" style="align-items:baseline">' +
+      '<span class="section__title">Overall monthly budget</span>' +
+      '<button type="button" class="section__action" data-action="edit-overall-budget">Edit</button>' +
+      '</div>' +
+      '<div class="row row--between" style="margin:10px 0 8px;align-items:baseline">' +
+      '<span class="tnum" style="font-size:22px;font-weight:700">' + esc(Store.money(overall)) + '</span>' +
+      '<span class="text-xs muted tnum">' + overallPct.toFixed(0) + '% used</span>' +
+      '</div>' +
+      '<div class="progress" role="img" aria-label="Overall budget used: ' + overallPct.toFixed(0) + ' percent">' +
+      '<div class="progress__bar ' + (overallPct > 100 ? 'progress__bar--over' : overallPct >= 80 ? 'progress__bar--warning' : '') +
+      '" style="width:' + overallPct.toFixed(1) + '%"></div></div>' +
+      '<p class="text-xs muted" style="margin-top:8px">Spent <strong class="tnum">' + esc(Store.money(totals.expense)) +
+      '</strong> of ' + esc(Store.money(overall)) + ' this month.</p>' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<div class="row row--between" style="align-items:baseline;margin-bottom:12px">' +
+      '<span class="section__title">Category budgets</span>' +
+      '<span class="text-xs muted tnum">' + esc(Store.money(status.totalSpent)) + ' / ' + esc(Store.money(status.totalBudget)) + '</span>' +
+      '</div>' +
+      (status.rows.length
+        ? '<div style="display:flex;flex-direction:column;gap:16px">' +
+          status.rows.map(function (r) {
+            var pct = Math.min(100, r.ratio * 100);
+            var cls = r.state === 'over' ? 'progress__bar--over' : r.state === 'warning' ? 'progress__bar--warning' : '';
+            return (
+              '<button type="button" class="progress-row" data-action="budget-edit" data-id="' + esc(r.category.id) + '" ' +
+              'style="background:none;border:0;padding:0;text-align:left;cursor:pointer;width:100%;gap:8px" ' +
+              'aria-label="Edit budget for ' + esc(r.category.name) + '. Spent ' + esc(Store.money(r.spent)) + ' of ' + esc(Store.money(r.budget)) + '.">' +
+              '<span class="progress-row__meta">' +
+              '<span class="progress-row__name row" style="gap:8px">' +
+              '<span class="tx__icon" style="width:26px;height:26px;border-radius:8px;background:' + r.category.color + '22;color:' + r.category.color + '" aria-hidden="true">' + icon(r.category.icon, 15) + '</span>' +
+              esc(r.category.name) + '</span>' +
+              '<span class="progress-row__amount tnum">' + esc(Store.money(r.spent)) + ' / ' + esc(Store.money(r.budget)) + '</span>' +
+              '</span>' +
+              '<span class="progress" style="display:block">' +
+              '<span class="progress__bar ' + cls + '" style="display:block;width:' + pct.toFixed(1) + '%"></span></span>' +
+              '<span class="row row--between" style="width:100%">' + badgeFor(r.state) +
+              '<span class="text-xs muted tnum">' + (r.remaining >= 0 ? esc(Store.money(r.remaining)) + ' left' : esc(Store.money(-r.remaining)) + ' over') + '</span>' +
+              '</span>' +
+              '</button>'
+            );
+          }).join('') +
+          '</div>'
+        : '<div class="empty"><div class="empty__icon">' + icon('target', 24) + '</div>' +
+          '<p class="empty__title">No category budgets yet</p>' +
+          '<p class="empty__text">Set a monthly limit for the categories you want to keep an eye on.</p></div>') +
+      '</section>' +
+
+      (unbudgeted.length
+        ? '<section class="card">' +
+          '<p class="section__title" style="margin-bottom:10px">Add a budget</p>' +
+          '<div class="chips">' +
+          unbudgeted.map(function (c) {
+            return '<button type="button" class="chip" data-action="budget-edit" data-id="' + esc(c.id) + '">' +
+              '<span class="chip__dot" style="background:' + c.color + '" aria-hidden="true"></span>' + esc(c.name) + '</button>';
+          }).join('') +
+          '</div></section>'
+        : '')
+    );
+  }
+
+  /* ------------------------------------------------------- screen: reports */
+  function renderReports() {
+    var key = ui.month;
+    var series = Store.monthlySeries(6, key);
+    var totals = Store.monthTotals(key);
+    var prev = Store.monthTotals(Store.shiftMonth(key, -1));
+    var cats = Store.categoryTotals(key, 'expense');
+    var trend = Store.dailyTrend(key, 'expense');
+    var notes = Store.topNotes(key, 'expense', 5);
+    var savingsRate = totals.income > 0 ? ((totals.income - totals.expense) / totals.income) * 100 : 0;
+    var avgPerDay = trend.daysElapsed > 0 ? trend.total / trend.daysElapsed : 0;
+    var biggest = Store.monthTransactions(key, 'expense').reduce(function (m, t) {
+      return !m || t.amount > m.amount ? t : m;
+    }, null);
+    var sixMonthExpense = series.reduce(function (s, x) { return s + x.expense; }, 0);
+
+    return (
+      monthStepper() +
+
+      '<section class="stat-grid">' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('wallet', 15) + '</span>Savings rate</div>' +
+      '<p class="stat__value tnum">' + savingsRate.toFixed(0) + '%</p>' +
+      '<p class="text-xs muted">income kept this month</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('coins', 15) + '</span>Daily average</div>' +
+      '<p class="stat__value tnum">' + esc(Store.money(avgPerDay)) + '</p>' +
+      '<p class="text-xs muted">across ' + trend.daysElapsed + ' days</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('presentation', 15) + '</span>6-month spend</div>' +
+      '<p class="stat__value tnum">' + esc(Store.money(sixMonthExpense, { zeroDecimals: true })) + '</p>' +
+      '<p class="text-xs muted">total expenses</p></article>' +
+      '<article class="stat"><div class="stat__top"><span class="stat__icon" aria-hidden="true">' + icon('trendUp', 15) + '</span>vs last month</div>' +
+      '<p class="stat__value tnum">' + (prev.expense > 0 ? (((totals.expense - prev.expense) / prev.expense) * 100).toFixed(0) + '%' : '—') + '</p>' +
+      '<p class="text-xs muted">change in spending</p></article>' +
+      '</section>' +
+
+      Charts.monthlyBars({
+        series: series,
+        money: Store.money,
+        label: 'Expenses vs income, last 6 months'
+      }) +
+
+      Charts.categoryBars({
+        rows: cats.rows.map(function (r) {
+          r.count = Store.monthTransactions(key, 'expense').filter(function (t) { return t.categoryId === r.category.id; }).length;
+          return r;
+        }),
+        money: Store.money,
+        label: 'Spending by category'
+      }) +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:10px">Largest single expense</p>' +
+      (biggest
+        ? '<div class="row" style="gap:12px">' +
+          '<span class="tx__icon" style="background:' + Store.category(biggest.categoryId).color + '22;color:' + Store.category(biggest.categoryId).color + '" aria-hidden="true">' + icon(Store.category(biggest.categoryId).icon, 20) + '</span>' +
+          '<div class="grow"><p style="font-weight:600">' + esc(biggest.note || Store.category(biggest.categoryId).name) + '</p>' +
+          '<p class="text-xs muted">' + esc(Store.fullDayLabel(biggest.date)) + ' · ' + esc(Store.category(biggest.categoryId).name) + '</p></div>' +
+          '<span class="tnum" style="font-weight:700;font-size:17px">' + esc(Store.money(biggest.amount)) + '</span>' +
+          '</div>'
+        : '<p class="text-sm muted">No expenses recorded this month.</p>') +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:10px">Top merchants and notes</p>' +
+      (notes.length
+        ? '<div style="display:flex;flex-direction:column;gap:12px">' +
+          notes.map(function (n) {
+            return '<div class="progress-row">' +
+              '<div class="progress-row__meta">' +
+              '<span class="progress-row__name">' + esc(n.label) + '</span>' +
+              '<span class="progress-row__amount tnum">' + esc(Store.money(n.total)) + ' · ' + n.count + '&times;</span>' +
+              '</div></div>';
+          }).join('') +
+          '</div>'
+        : '<p class="text-sm muted">No notes captured yet.</p>') +
+      '</section>'
+    );
+  }
+
+  /* ------------------------------------------------------ screen: settings */
+  function renderSettings() {
+    var s = Store.getState().settings;
+    var theme = s.theme === 'light' ? 'light' : 'dark';
+    var txCount = Store.transactions().length;
+    var catCount = Store.categories().length;
+
+    return (
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:12px">Profile</p>' +
+      '<div class="field">' +
+      '<label class="field__label" for="set-name">Your name (shown in the greeting)</label>' +
+      '<input class="input" id="set-name" type="text" data-field="userName" value="' + esc(s.userName || '') + '" placeholder="Optional" maxlength="24" autocomplete="given-name">' +
+      '</div>' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:12px">Money</p>' +
+      '<div class="field" style="margin-bottom:12px">' +
+      '<label class="field__label" for="set-currency">Currency</label>' +
+      '<select class="select" id="set-currency" data-field="currency">' +
+      Store.CURRENCIES.map(function (c) {
+        return '<option value="' + esc(c.code) + '"' + (s.currency === c.code ? ' selected' : '') + '>' +
+          esc(c.code + '  ' + c.symbol) + '</option>';
+      }).join('') +
+      '</select>' +
+      '<span class="field__hint">Sample: ' + esc(Store.money(1234.5)) + '</span>' +
+      '</div>' +
+      '<div class="field">' +
+      '<label class="field__label" for="set-budget">Monthly budget</label>' +
+      '<input class="input tnum" id="set-budget" type="number" inputmode="decimal" min="0" step="10" data-field="monthlyBudget" value="' + esc(String(s.monthlyBudget)) + '">' +
+      '</div>' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:12px">Appearance</p>' +
+      '<div class="segmented" role="group" aria-label="Colour theme">' +
+      '<button type="button" class="segmented__opt row" style="justify-content:center;gap:6px" data-action="theme" data-theme="dark" aria-pressed="' + (theme === 'dark') + '">' +
+      icon('moon', 16) + 'Dark</button>' +
+      '<button type="button" class="segmented__opt row" style="justify-content:center;gap:6px" data-action="theme" data-theme="light" aria-pressed="' + (theme === 'light') + '">' +
+      icon('sun', 16) + 'Light</button>' +
+      '</div>' +
+      '<p class="field__hint" style="margin-top:8px">Both themes are contrast-checked against the 4.5:1 text threshold.</p>' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:6px">Your data</p>' +
+      '<p class="text-xs muted" style="margin-bottom:12px">Stored only in this browser (' + txCount + ' transactions, ' + catCount + ' categories). Back it up before clearing your browser data.</p>' +
+      '<div class="row wrap" style="gap:8px">' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="export">' + icon('download', 16) + 'Export JSON</button>' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="import">' + icon('upload', 16) + 'Import JSON</button>' +
+      '<button type="button" class="btn btn--secondary btn--sm" data-action="sample">' + icon('sparkle', 16) + 'Load sample data</button>' +
+      '<button type="button" class="btn btn--danger btn--sm" data-action="reset">' + icon('trash', 16) + 'Clear all data</button>' +
+      '</div>' +
+      '<input type="file" id="import-file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true">' +
+      '</section>' +
+
+      '<section class="card">' +
+      '<p class="section__title" style="margin-bottom:8px">About this design</p>' +
+      '<p class="text-xs muted" style="margin-bottom:8px">Built with the <strong>ui-ux-pro-max</strong> design system: Glassmorphism on a trust-blue + profit-green dark palette, Financial Dashboard chart rules and hand-rolled SVG charts.</p>' +
+      '<ul class="text-xs muted" style="display:flex;flex-direction:column;gap:4px;padding-left:18px;list-style:disc">' +
+      '<li>Typeface: IBM Plex Sans (tabular numerals for money)</li>' +
+      '<li>Touch targets: all controls are at least 44&times;44px</li>' +
+      '<li>Reduced motion respected; charts ship data-table fallbacks</li>' +
+      '</ul>' +
+      '</section>'
+    );
+  }
+
+  var SCREENS = {
+    home: renderHome,
+    transactions: renderTransactions,
+    budgets: renderBudgets,
+    reports: renderReports,
+    settings: renderSettings
+  };
+
+  /* -------------------------------------------------------------- chrome */
+  /* Open on this month. If nothing has been spent yet this month (which is
+     every 1st of the month, and the state a brand-new user starts in), the
+     most recent month that does have spending is a far more useful landing
+     view — the month stepper is right there to move forward again. */
+  function defaultMonth() {
+    var now = Store.currentMonthKey();
+    if (Store.monthTotals(now).expense > 0) return now;
+    var withSpend = Store.availableMonths().filter(function (k) {
+      return Store.monthTotals(k).expense > 0;
+    });
+    return withSpend.length ? withSpend[0] : now;
+  }
+
+  function tabMeta(id) {
+    for (var i = 0; i < TABS.length; i++) if (TABS[i].id === id) return TABS[i];
+    return TABS[0];
+  }
+
+  function renderAppBar() {
+    var meta = tabMeta(ui.tab);
+    var name = Store.getState().settings.userName;
+    var eyebrow = ui.tab === 'home' && name ? 'Hi, ' + name : 'Spendly';
+    var theme = Store.getState().settings.theme === 'light' ? 'light' : 'dark';
+    return (
+      '<div class="brand">' +
+      '<span class="brand__mark" aria-hidden="true">' + icon('wallet', 19) + '</span>' +
+      '</div>' +
+      '<div class="app-bar__titles">' +
+      '<p class="app-bar__eyebrow">' + esc(eyebrow) + '</p>' +
+      '<h1 id="screen-title">' + esc(meta.title) + '</h1>' +
+      '</div>' +
+      '<button type="button" class="icon-btn" data-action="theme" data-theme="' + (theme === 'light' ? 'dark' : 'light') + '" ' +
+      'aria-label="Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' theme">' +
+      icon(theme === 'light' ? 'moon' : 'sun', 20) +
+      '</button>'
+    );
+  }
+
+  function renderTabBar() {
+    return TABS.map(function (t) {
+      var current = ui.tab === t.id;
+      return (
+        '<button type="button" class="tab" data-action="tab" data-tab="' + t.id + '" ' +
+        'aria-current="' + (current ? 'page' : 'false') + '">' +
+        '<span class="tab__icon" aria-hidden="true">' + icon(t.icon, 22) + '</span>' +
+        '<span>' + esc(t.label) + '</span>' +
+        '</button>'
+      );
+    }).join('');
+  }
+
+  /* ---------------------------------------------------------------- render */
+  function render(options) {
+    options = options || {};
+    $('#appbar').innerHTML = renderAppBar();
+    $('#tabbar').innerHTML = renderTabBar();
+
+    var screen = $('#screen');
+    var scrollTop = options.keepScroll ? screen.scrollTop : 0;
+    var html = (SCREENS[ui.tab] || renderHome)();
+    screen.innerHTML = html;
+    stagger(screen);
+    screen.scrollTop = scrollTop;
+
+    if (ui.tab === 'home') {
+      countUp($('#hero-value'), Store.monthTotals(ui.month).expense);
+    }
+
+    /* Live search should not steal focus on the transactions screen. */
+    if (options.focusSearch) {
+      var input = $('#tx-search');
+      if (input) input.focus();
+    }
+  }
+
+  /* ------------------------------------------------------------- toast */
+  function toast(opts) {
+    var root = $('#toasts');
+    var node = document.createElement('div');
+    node.className = 'toast';
+    node.setAttribute('role', 'status');
+    node.innerHTML =
+      '<span aria-hidden="true" style="color:var(--color-accent)">' + icon('check', 18) + '</span>' +
+      '<span class="toast__text">' + esc(opts.message) + '</span>';
+    if (opts.actionLabel) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast__action';
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', function () {
+        if (opts.onAction) opts.onAction();
+        dismiss();
+      });
+      node.appendChild(btn);
+    }
+    root.appendChild(node);
+
+    var timer = setTimeout(dismiss, opts.duration || 4200);
+
+    function dismiss() {
+      clearTimeout(timer);
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+    return dismiss;
+  }
+
+  /* -------------------------------------------------------------- sheet */
+  function closeSheet() {
+    if (!sheet) return;
+    var root = $('#sheet-root');
+    root.innerHTML = '';
+    document.removeEventListener('keydown', sheetOnKeydown, true);
+    if (lastFocused && lastFocused.focus) lastFocused.focus();
+    sheet = null;
+    lastFocused = null;
+    activeTxForm = null;
+  }
+
+  function sheetOnKeydown(event) {
+    if (!sheet) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSheet();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    var focusables = sheet.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    if (!focusables.length) return;
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function openSheet(opts) {
+    /* Kept across in-place repaints, so focus returns to whatever opened the
+       sheet rather than to a control the repaint just replaced. */
+    if (!lastFocused) lastFocused = document.activeElement;
+    var root = $('#sheet-root');
+    root.innerHTML =
+      '<div class="scrim" data-action="sheet-dismiss"></div>' +
+      '<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">' +
+      '<div class="sheet__grip" aria-hidden="true"></div>' +
+      '<header class="sheet__head">' +
+      '<h2 class="sheet__title" id="sheet-title">' + esc(opts.title) + '</h2>' +
+      '<button type="button" class="icon-btn" data-action="sheet-dismiss" aria-label="Close">' + icon('close', 20) + '</button>' +
+      '</header>' +
+      '<div class="sheet__body" id="sheet-body">' + opts.body + '</div>' +
+      '<footer class="sheet__foot" id="sheet-foot">' + (opts.footer || '') + '</footer>' +
+      '</div>';
+    sheet = $('.sheet');
+    document.addEventListener('keydown', sheetOnKeydown, true);
+    var body = $('#sheet-body');
+    if (body) body.scrollTop = 0;
+    if (opts.onMount) opts.onMount(sheet);
+    var autofocus = opts.autofocus && sheet.querySelector(opts.autofocus);
+    if (autofocus) autofocus.focus();
+  }
+
+  function confirmDialog(opts) {
+    openSheet({
+      title: opts.title,
+      body: '<p class="text-sm">' + esc(opts.message) + '</p>' +
+        (opts.detail ? '<p class="text-xs muted">' + esc(opts.detail) + '</p>' : ''),
+      footer:
+        '<button type="button" class="btn btn--secondary" data-action="sheet-dismiss">Cancel</button>' +
+        '<button type="button" class="btn ' + (opts.danger ? 'btn--danger' : 'btn--primary') + '" id="confirm-ok">' +
+        esc(opts.confirmLabel || 'Confirm') + '</button>',
+      onMount: function () {
+        var ok = $('#confirm-ok');
+        if (ok) ok.addEventListener('click', function () { closeSheet(); opts.onConfirm(); });
+      }
+    });
+  }
+
+  /* --------------------------------------------------- transaction form */
+  function txFormHtml(draft, errors) {
+    var cats = Store.categories(draft.type);
+    var errorList = Object.keys(errors);
+    var summary = errorList.length
+      ? '<div class="error-summary" role="alert" tabindex="-1" id="error-summary">' +
+        '<p class="error-summary__title">' + icon('alert', 18) + 'There is a problem</p>' +
+        '<ul>' + errorList.map(function (k) {
+          return '<li><a href="#f-' + k + '" data-action="focus-field" data-field="' + k + '">' + esc(errors[k]) + '</a></li>';
+        }).join('') + '</ul></div>'
+      : '';
+
+    function fieldError(name) {
+      if (!errors[name]) return '';
+      return '<p class="field__error" id="e-' + name + '" role="alert">' + icon('alert', 14) + esc(errors[name]) + '</p>';
+    }
+
+    return (
+      summary +
+      '<div class="segmented" role="group" aria-label="Transaction type">' +
+      '<button type="button" class="segmented__opt" data-action="tx-form-type" data-type="expense" aria-pressed="' + (draft.type === 'expense') + '">Expense</button>' +
+      '<button type="button" class="segmented__opt" data-action="tx-form-type" data-type="income" aria-pressed="' + (draft.type === 'income') + '">Income</button>' +
+      '</div>' +
+
+      '<div class="field' + (errors.amount ? ' field--invalid' : '') + '" id="f-amount">' +
+      '<label class="field__label" for="amt">Amount</label>' +
+      '<div class="amount-wrap">' +
+      '<span class="amount-wrap__symbol tnum" aria-hidden="true">' + esc(Store.currency().symbol) + '</span>' +
+      '<input class="input input--amount tnum" id="amt" name="amount" type="text" inputmode="decimal" ' +
+      'value="' + esc(draft.amount === '' || draft.amount == null ? '' : String(draft.amount)) + '" ' +
+      'placeholder="0.00" autocomplete="off" ' +
+      'aria-describedby="' + (errors.amount ? 'e-amount' : 'amount-hint') + '"' + (errors.amount ? ' aria-invalid="true"' : '') + '>' +
+      '</div>' +
+      (errors.amount ? fieldError('amount') : '<p class="field__hint" id="amount-hint">Enter an amount greater than zero.</p>') +
+      '</div>' +
+
+      '<div class="field' + (errors.categoryId ? ' field--invalid' : '') + '" id="f-categoryId">' +
+      '<span class="field__label" id="cat-label">Category</span>' +
+      '<div class="cat-grid" role="group" aria-labelledby="cat-label">' +
+      (cats.length
+        ? cats.map(function (c) {
+            return '<button type="button" class="cat-opt" data-action="pick-category" data-id="' + esc(c.id) + '" ' +
+              'aria-pressed="' + (draft.categoryId === c.id) + '">' +
+              '<span class="cat-opt__icon" style="background:' + c.color + '22;color:' + c.color + '" aria-hidden="true">' + icon(c.icon, 19) + '</span>' +
+              '<span class="cat-opt__name">' + esc(c.name) + '</span>' +
+              (draft.categoryId === c.id ? '<span class="sr-only">Selected</span>' : '') +
+              '</button>';
+          }).join('')
+        : '<p class="text-sm muted">No categories available for this type.</p>') +
+      '</div>' +
+      '<input type="hidden" id="cat-value" value="' + esc(draft.categoryId || '') + '">' +
+      fieldError('categoryId') +
+      '</div>' +
+
+      ROW(
+        FIELD('field', 'date', 'Date',
+          '<input class="input" id="date" type="date" value="' + esc(draft.date) + '" ' +
+          (errors.date ? 'aria-invalid="true" aria-describedby="e-date"' : '') + '>',
+          fieldError('date')) +
+        FIELD('field', 'method', 'Paid with',
+          '<select class="select" id="method">' +
+          Store.PAYMENT_METHODS.map(function (m) {
+            return '<option value="' + m.id + '"' + (draft.method === m.id ? ' selected' : '') + '>' + esc(m.label) + '</option>';
+          }).join('') +
+          '</select>', '')
+      ) +
+
+      '<div class="field">' +
+      '<label class="field__label" for="note">Note</label>' +
+      '<input class="input" id="note" type="text" maxlength="60" value="' + esc(draft.note || '') + '" ' +
+      'placeholder="What was it for?" aria-describedby="note-hint">' +
+      '<p class="field__hint" id="note-hint">Optional, up to 60 characters.</p>' +
+      '</div>'
+    );
+  }
+
+  function ROW(a, b) {
+    return '<div class="row" style="gap:12px;align-items:flex-start">' +
+      '<div class="grow">' + a + '</div><div class="grow">' + b + '</div></div>';
+  }
+
+  function FIELD(cls, name, label, control, error) {
+    return '<div class="field' + (error ? ' field--invalid' : '') + '" id="f-' + name + '">' +
+      '<label class="field__label" for="' + name + '">' + esc(label) + '</label>' +
+      control + error + '</div>';
+  }
+
+  function openTxSheet(existing) {
+    var isEdit = !!existing;
+    var draft = existing
+      ? { type: existing.type, amount: existing.amount, categoryId: existing.categoryId, date: existing.date, note: existing.note, method: existing.method || 'card' }
+      : { type: 'expense', amount: '', categoryId: '', date: Store.today(), note: '', method: 'card' };
+    var errors = {};
+
+    activeTxForm = {
+      /* Switching Expense <-> Income rebuilds the form from the live draft, so
+         the typed amount, note, date and method survive, and edit mode holds. */
+      setType: function (type) {
+        if (draft.type === type) return;
+        draft.type = type;
+        var stillValid = Store.categories(type).some(function (c) { return c.id === draft.categoryId; });
+        if (!stillValid) draft.categoryId = '';
+        delete errors.categoryId;
+        paint();
+      },
+      setCategory: function (id) {
+        draft.categoryId = id;
+        delete errors.categoryId;
+      }
+    };
+
+    function paint() {
+      openSheet({
+        title: isEdit ? 'Edit transaction' : 'Add transaction',
+        autofocus: '#amt',
+        body: txFormHtml(draft, errors),
+        footer:
+          (isEdit ? '<button type="button" class="btn btn--secondary" data-action="delete-tx" data-id="' + esc(existing.id) + '" aria-label="Delete this transaction">' + icon('trash', 16) + 'Delete</button>' : '') +
+          '<button type="button" class="btn btn--primary" id="save-tx">' + esc(isEdit ? 'Save changes' : 'Add transaction') + '</button>',
+        onMount: function (root) {
+          var save = root.querySelector('#save-tx');
+          if (save) save.addEventListener('click', submit);
+          var amt = root.querySelector('#amt');
+          if (amt) {
+            amt.addEventListener('input', function () {
+              draft.amount = amt.value;
+              if (errors.amount) { delete errors.amount; repaintErrors(); }
+            });
+            amt.addEventListener('blur', function () {
+              if (amt.value !== '') validateAmount();
+            });
+          }
+          var note = root.querySelector('#note');
+          if (note) note.addEventListener('input', function () { draft.note = note.value; });
+          var date = root.querySelector('#date');
+          if (date) {
+            date.addEventListener('change', function () { draft.date = date.value; });
+            date.addEventListener('blur', function () { if (errors.date) { delete errors.date; repaintErrors(); } });
+          }
+          var method = root.querySelector('#method');
+          if (method) method.addEventListener('change', function () { draft.method = method.value; });
+        }
+      });
+    }
+
+    /* Only the error regions are repainted, so the user keeps everything typed. */
+    function repaintErrors() {
+      var summaryHost = sheet.querySelector('#sheet-body');
+      if (!summaryHost) return;
+      var old = summaryHost.querySelector('#error-summary');
+      var errorKeys = Object.keys(errors);
+      if (!errorKeys.length) {
+        if (old) old.parentNode.removeChild(old);
+      } else {
+        var wrap = document.createElement('div');
+        wrap.innerHTML = '<div class="error-summary" role="alert" tabindex="-1" id="error-summary">' +
+          '<p class="error-summary__title">' + icon('alert', 18) + 'There is a problem</p><ul>' +
+          errorKeys.map(function (k) {
+            return '<li><a href="#f-' + k + '" data-action="focus-field" data-field="' + k + '">' + esc(errors[k]) + '</a></li>';
+          }).join('') + '</ul></div>';
+        var fresh = wrap.firstChild;
+        if (old) summaryHost.replaceChild(fresh, old);
+        else summaryHost.insertBefore(fresh, summaryHost.firstChild);
+      }
+      ['amount', 'categoryId', 'date'].forEach(function (name) {
+        var host = sheet.querySelector('#f-' + (name === 'categoryId' ? 'categoryId' : name));
+        var input = sheet.querySelector(name === 'amount' ? '#amt' : name === 'categoryId' ? '#cat-value' : '#date');
+        if (!host) return;
+        var msg = errors[name];
+        var oldErr = host.querySelector('.field__error');
+        if (msg) {
+          if (!oldErr) {
+            var p = document.createElement('p');
+            p.className = 'field__error';
+            p.id = 'e-' + name;
+            p.setAttribute('role', 'alert');
+            p.innerHTML = icon('alert', 14) + esc(msg);
+            host.appendChild(p);
+          } else {
+            oldErr.innerHTML = icon('alert', 14) + esc(msg);
+          }
+          host.classList.add('field--invalid');
+          if (input) input.setAttribute('aria-invalid', 'true');
+        } else {
+          if (oldErr) oldErr.parentNode.removeChild(oldErr);
+          host.classList.remove('field--invalid');
+          if (input) input.removeAttribute('aria-invalid');
+        }
+      });
+    }
+
+    function validateAmount() {
+      var raw = String(draft.amount == null ? '' : draft.amount).replace(/,/g, '').trim();
+      if (!raw) { errors.amount = 'Enter an amount.'; return false; }
+      var n = Number(raw);
+      if (!isFinite(n)) { errors.amount = 'Amount must be a number.'; return false; }
+      if (n <= 0) { errors.amount = 'Amount must be greater than zero.'; return false; }
+      if (n > 100000000) { errors.amount = 'Amount looks too large.'; return false; }
+      draft.amount = n;
+      delete errors.amount;
+      return true;
+    }
+
+    function validate() {
+      validateAmount();
+      if (!draft.categoryId) errors.categoryId = 'Choose a category.';
+      if (!draft.date) errors.date = 'Choose a date.';
+      else if (draft.date > Store.today()) errors.date = 'Date cannot be in the future.';
+      return Object.keys(errors).length === 0;
+    }
+
+    function submit() {
+      if (!validate()) {
+        repaintErrors();
+        var summary = sheet.querySelector('#error-summary');
+        if (summary) summary.focus();
+        toast({ message: 'Please fix the highlighted fields.' });
+        return;
+      }
+      var payload = {
+        type: draft.type,
+        amount: Number(draft.amount),
+        categoryId: draft.categoryId,
+        date: draft.date,
+        note: (draft.note || '').trim(),
+        method: draft.method
+      };
+      var affectedMonth = Store.monthKeyOf(payload.date);
+      if (isEdit) {
+        Store.updateTransaction(existing.id, payload);
+        closeSheet();
+        render({ keepScroll: true });
+        toast({ message: 'Transaction updated.' });
+      } else {
+        Store.addTransaction(payload);
+        closeSheet();
+        render({ keepScroll: true });
+        toast({ message: 'Transaction added.' });
+      }
+      if (affectedMonth !== ui.month) {
+        toast({ message: 'Saved to ' + Store.monthLabel(affectedMonth) + '. Currently viewing ' + Store.monthLabel(ui.month) + '.' });
+      }
+    }
+
+    paint();
+  }
+
+  /* -------------------------------------------------------- budget editor */
+  function openBudgetSheet(categoryId) {
+    var isOverall = categoryId === '__overall__';
+    var current = isOverall
+      ? Store.getState().settings.monthlyBudget
+      : (Store.budgets()[categoryId] || '');
+    var c = isOverall ? null : Store.category(categoryId);
+
+    openSheet({
+      title: isOverall ? 'Overall monthly budget' : 'Budget for ' + c.name,
+      body:
+        '<div class="field">' +
+        '<label class="field__label" for="budget-amount">' + esc((isOverall ? 'Total' : c.name) + ' monthly limit') + '</label>' +
+        '<div class="amount-wrap">' +
+        '<span class="amount-wrap__symbol" aria-hidden="true">' + esc(Store.currency().symbol) + '</span>' +
+        '<input class="input input--amount tnum" id="budget-amount" type="text" inputmode="decimal" value="' + esc(String(current || '')) + '" placeholder="0" autocomplete="off">' +
+        '</div>' +
+        '<p class="field__hint">Enter 0 to remove this budget.</p>' +
+        '</div>',
+      footer:
+        '<button type="button" class="btn btn--secondary" data-action="sheet-dismiss">Cancel</button>' +
+        '<button type="button" class="btn btn--primary" id="save-budget">Save budget</button>',
+      onMount: function (root) {
+        var input = root.querySelector('#budget-amount');
+        if (input) input.focus();
+        var save = root.querySelector('#save-budget');
+        save.addEventListener('click', function () {
+          var raw = String(input.value).replace(/,/g, '').trim();
+          var value = raw === '' ? 0 : Number(raw);
+          if (!isFinite(value) || value < 0) {
+            toast({ message: 'Enter a valid amount of zero or more.' });
+            input.setAttribute('aria-invalid', 'true');
+            input.focus();
+            return;
+          }
+          if (isOverall) Store.updateSettings({ monthlyBudget: value });
+          else Store.setBudget(categoryId, value);
+          closeSheet();
+          render({ keepScroll: true });
+          toast({ message: value > 0 ? 'Budget saved.' : 'Budget removed.' });
+        });
+      }
+    });
+  }
+
+  /* ---------------------------------------------------------------- theme */
+  function applyTheme() {
+    var theme = Store.getState().settings.theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#eef2f8' : '#0f172a');
+  }
+
+  /* --------------------------------------------------------------- events */
+  var searchTimer = null;
+
+  function onInput(event) {
+    var target = event.target;
+    if (!target || !target.dataset) return;
+    var field = target.dataset.field;
+
+    if (field === 'q') {
+      ui.q = target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () {
+        render({ keepScroll: true, focusSearch: false });
+        var box = $('#tx-search');
+        if (box) {
+          box.focus();
+          box.setSelectionRange(box.value.length, box.value.length);
+        }
+      }, 180);
+      return;
+    }
+    if (field === 'userName') {
+      Store.updateSettings({ userName: target.value });
+      return;
+    }
+  }
+
+  function onChange(event) {
+    var target = event.target;
+    if (!target || !target.dataset) return;
+    var field = target.dataset.field;
+
+    if (field === 'category') { ui.category = target.value; render({ keepScroll: true }); return; }
+    if (field === 'sort') { ui.sort = target.value; render({ keepScroll: true }); return; }
+    if (field === 'currency') {
+      Store.updateSettings({ currency: target.value });
+      render({ keepScroll: true });
+      toast({ message: 'Currency set to ' + target.value + '.' });
+      return;
+    }
+    if (field === 'monthlyBudget') {
+      var value = Number(String(target.value).replace(/[^0-9.]/g, '')) || 0;
+      Store.updateSettings({ monthlyBudget: value });
+      return;
+    }
+    if (target.id === 'import-file') {
+      var file = target.files && target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          Store.importJson(String(reader.result));
+          applyTheme();
+          ui.month = defaultMonth();
+          render();
+          toast({ message: 'Data imported successfully.' });
+        } catch (err) {
+          toast({ message: 'That file could not be read as Spendly data.' });
+        }
+      };
+      reader.readAsText(file);
+      target.value = '';
+    }
+  }
+
+  function onClick(event) {
+    /* Chart data-table toggles are emitted by charts.js, not by a data-action. */
+    var chartToggle = event.target.closest ? event.target.closest('[data-chart-table]') : null;
+    if (chartToggle) {
+      var wrapper = chartToggle.parentNode.querySelector('.chart-table');
+      if (!wrapper) return;
+      var willShow = wrapper.hasAttribute('hidden');
+      if (willShow) wrapper.removeAttribute('hidden');
+      else wrapper.setAttribute('hidden', '');
+      chartToggle.setAttribute('aria-expanded', String(willShow));
+      chartToggle.textContent = willShow ? 'Hide data table' : 'Show data table';
+      return;
+    }
+
+    var trigger = event.target.closest ? event.target.closest('[data-action]') : null;
+    if (!trigger) return;
+    var action = trigger.dataset.action;
+
+    if (action === 'tab') {
+      ui.tab = trigger.dataset.tab;
+      render();
+      return;
+    }
+    if (action === 'month-prev') { ui.month = Store.shiftMonth(ui.month, -1); render(); return; }
+    if (action === 'month-next') { ui.month = Store.shiftMonth(ui.month, 1); render(); return; }
+    if (action === 'go-transactions') { ui.tab = 'transactions'; render(); return; }
+    if (action === 'go-budgets') { ui.tab = 'budgets'; render(); return; }
+
+    if (action === 'theme') {
+      Store.updateSettings({ theme: trigger.dataset.theme });
+      applyTheme();
+      render({ keepScroll: true });
+      return;
+    }
+
+    if (action === 'add-tx') { openTxSheet(null); return; }
+
+    if (action === 'tx-open') {
+      var id = trigger.dataset.id;
+      var found = Store.transactions().filter(function (t) { return t.id === id; })[0];
+      if (found) openTxSheet(found);
+      return;
+    }
+
+    if (action === 'clear-filters') {
+      ui.q = ''; ui.type = 'all'; ui.category = 'all'; ui.sort = 'date-desc';
+      render();
+      return;
+    }
+
+    if (action === 'tx-type') { ui.type = trigger.dataset.type; render({ keepScroll: true }); return; }
+
+    if (action === 'tx-form-type') {
+      /* The live draft is held by the open form, so switching type rebuilds the
+         form in place and keeps everything already typed — including edit mode. */
+      if (activeTxForm) activeTxForm.setType(trigger.dataset.type);
+      return;
+    }
+
+    if (action === 'pick-category') {
+      var picked = trigger.dataset.id;
+      if (activeTxForm) activeTxForm.setCategory(picked);
+      var hidden = sheet.querySelector('#cat-value');
+      if (hidden) hidden.value = picked;
+      var options = sheet.querySelectorAll('.cat-opt');
+      Array.prototype.forEach.call(options, function (opt) {
+        opt.setAttribute('aria-pressed', String(opt.dataset.id === picked));
+      });
+      var host = sheet.querySelector('#f-categoryId');
+      if (host) {
+        host.classList.remove('field--invalid');
+        var err = host.querySelector('.field__error');
+        if (err) err.parentNode.removeChild(err);
+      }
+      return;
+    }
+
+    if (action === 'focus-field') {
+      var field = trigger.dataset.field;
+      var el = sheet.querySelector(field === 'amount' ? '#amt' : field === 'categoryId' ? '.cat-opt' : '#' + field);
+      if (el) el.focus();
+      return;
+    }
+
+    if (action === 'delete-tx') {
+      var delId = trigger.dataset.id;
+      var tx = Store.transactions().filter(function (t) { return t.id === delId; })[0];
+      if (!tx) return;
+      closeSheet();
+      confirmDialog({
+        title: 'Delete this transaction?',
+        message: (tx.note || Store.category(tx.categoryId).name) + ' — ' + Store.money(tx.amount),
+        detail: 'You can undo this straight after deleting.',
+        confirmLabel: 'Delete',
+        danger: true,
+        onConfirm: function () {
+          var removed = Store.removeTransaction(delId);
+          render({ keepScroll: true });
+          toast({
+            message: 'Transaction deleted.',
+            actionLabel: 'Undo',
+            duration: 6000,
+            onAction: function () {
+              Store.restoreTransaction(removed);
+              render({ keepScroll: true });
+              toast({ message: 'Transaction restored.' });
+            }
+          });
+        }
+      });
+      return;
+    }
+
+    if (action === 'edit-overall-budget' || action === 'budget-edit') {
+      var cid = action === 'edit-overall-budget' ? '__overall__' : trigger.dataset.id;
+      openBudgetSheet(cid);
+      return;
+    }
+
+    if (action === 'sheet-dismiss') { closeSheet(); return; }
+
+    if (action === 'export') {
+      var blob = new Blob([Store.exportJson()], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'spendly-backup-' + Store.today() + '.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast({ message: 'Backup downloaded.' });
+      return;
+    }
+
+    if (action === 'import') {
+      var fileInput = $('#import-file');
+      if (fileInput) fileInput.click();
+      return;
+    }
+
+    if (action === 'sample') {
+      confirmDialog({
+        title: 'Load sample data?',
+        message: 'This replaces everything currently stored with a demo dataset.',
+        confirmLabel: 'Load sample',
+        onConfirm: function () {
+          Store.reset('sample');
+          applyTheme();
+          ui.month = defaultMonth();
+          ui.tab = 'home';
+          render();
+          toast({ message: 'Sample data loaded.' });
+        }
+      });
+      return;
+    }
+
+    if (action === 'reset') {
+      confirmDialog({
+        title: 'Clear all data?',
+        message: 'Every transaction, budget and setting stored in this browser will be removed.',
+        detail: 'Export a backup first if you want to keep it.',
+        confirmLabel: 'Clear everything',
+        danger: true,
+        onConfirm: function () {
+          Store.reset('empty');
+          applyTheme();
+          ui.month = defaultMonth();
+          ui.tab = 'home';
+          render();
+          toast({ message: 'All data cleared. Starting fresh.' });
+        }
+      });
+      return;
+    }
+
+    if (action === 'add-tx-from-empty') { openTxSheet(null); return; }
+  }
+
+  /* ------------------------------------------------------------------ init */
+  function init() {
+    Store.load();
+    applyTheme();
+    ui.month = defaultMonth();
+
+    document.addEventListener('click', onClick);
+    document.addEventListener('input', onInput);
+    document.addEventListener('change', onChange);
+
+    $('#fab').addEventListener('click', function () { openTxSheet(null); });
+
+    render();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
